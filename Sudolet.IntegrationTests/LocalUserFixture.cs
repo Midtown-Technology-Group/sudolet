@@ -20,7 +20,7 @@ namespace Sudolet.IntegrationTests
         {
             this.UserName = "SudoletTest" + Guid.NewGuid().ToString("N").Substring(0, 8);
             this.Password = "Sl!" + Guid.NewGuid().ToString("N") + "a9Z";
-            RunNet($"user \"{this.UserName}\" \"{this.Password}\" /add /expires:never");
+            RunNet("user", this.UserName, this.Password, "/add", "/expires:never");
         }
 
         public string UserName { get; }
@@ -57,12 +57,12 @@ namespace Sudolet.IntegrationTests
 
         public static void AddToAdministrators(string userName)
         {
-            RunNet($"localgroup Administrators \"{userName}\" /add");
+            RunNet("localgroup", "Administrators", userName, "/add");
         }
 
         public static void RemoveFromAdministrators(string userName)
         {
-            RunNet($"localgroup Administrators \"{userName}\" /delete", ignoreFailure: true);
+            RunNetIgnoringFailure("localgroup", "Administrators", userName, "/delete");
         }
 
         public bool IsInAdministrators(string userName)
@@ -96,18 +96,33 @@ namespace Sudolet.IntegrationTests
 
             this.disposed = true;
             RemoveFromAdministrators(this.UserName);
-            RunNet($"user \"{this.UserName}\" /delete", ignoreFailure: true);
+            RunNetIgnoringFailure("user", this.UserName, "/delete");
         }
 
-        private static void RunNet(string arguments, bool ignoreFailure = false)
+        private static void RunNet(params string[] arguments)
         {
-            ProcessStartInfo startInfo = new ProcessStartInfo("cmd.exe", "/c net " + arguments)
+            RunNetCore(false, arguments);
+        }
+
+        private static void RunNetIgnoringFailure(params string[] arguments)
+        {
+            RunNetCore(true, arguments);
+        }
+
+        private static void RunNetCore(bool ignoreFailure, params string[] arguments)
+        {
+            ProcessStartInfo startInfo = new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory, "net.exe"))
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true,
             };
+            foreach (string argument in arguments)
+            {
+                startInfo.ArgumentList.Add(argument);
+            }
+
             using (Process? process = Process.Start(startInfo))
             {
                 if (process == null)
@@ -120,10 +135,11 @@ namespace Sudolet.IntegrationTests
                     return;
                 }
 
+                string standardError = process.StandardError.ReadToEnd();
                 process.WaitForExit();
                 if (process.ExitCode != 0 && !ignoreFailure)
                 {
-                    throw new InvalidOperationException("net " + arguments.Split(' ')[0] + " failed with exit code " + process.ExitCode + ".");
+                    throw new InvalidOperationException("net " + arguments[0] + " failed with exit code " + process.ExitCode + ": " + standardError.Trim());
                 }
             }
         }

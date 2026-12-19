@@ -126,6 +126,7 @@ namespace Sudolet
                 {
                     pipe.Dispose();
                 }
+                this.disposed = true;
                 this.cancellation.Dispose();
                 throw;
             }
@@ -188,7 +189,13 @@ namespace Sudolet
                 PipeAccessRights.ReadPermissions |
                 PipeAccessRights.Synchronize;
 
-            security.SetOwner(system);
+            using (WindowsIdentity current = WindowsIdentity.GetCurrent())
+            {
+                if (current.IsSystem)
+                {
+                    security.SetOwner(system);
+                }
+            }
 
             security.AddAccessRule(new PipeAccessRule(system, PipeAccessRights.FullControl, AccessControlType.Allow));
             security.AddAccessRule(new PipeAccessRule(admins, PipeAccessRights.FullControl, AccessControlType.Allow));
