@@ -57,6 +57,32 @@ Client (`AdminGroupClient`):
   squatting. Tests can inject `IServerVerifier`.
 - Reads a bounded response and surfaces only structured error codes.
 
+## Launcher flow (`--run`)
+
+`SudoletUI.exe --run <path> [args...]` is parsed by `CommandLineParser` in
+`Sudolet.UI.Core` and validated by `TargetPathValidator` in `Sudolet.Targeting`
+(local rooted drive path only; rejects UNC/device paths, alternate data streams,
+relative segments, wildcards, and extensions other than `.exe`, `.msi`, `.bat`,
+`.cmd`). The UI builds a `LaunchRequest` with an argument list.
+
+`ElevationViewModel` receives the pending request and an `ILauncher`. It prompts
+for reason/authentication and requests elevation through the normal pipe path.
+It only launches when the service returns `Granted` or `AlreadyAdmin`; `Denied`,
+`ReasonRequired`, and `Failed` never launch. On a successful grant the window
+closes after launch. On UAC cancellation (Win32 error 1223) the error is shown
+and the grant is left to expire; a failed launch shows an error.
+
+`ShellLauncher` builds a `runas` command via `LaunchCommandBuilder`: `.exe`
+directly, `.msi` through `msiexec.exe /i`, and `.bat`/`.cmd` through `cmd.exe /c`.
+It currently runs in the unprivileged UI process. Service-side target hashing
+(`TargetInspector` exists but is not wired to the pipe yet), publisher checks,
+audit logging, shell-verb registration, and policy enforcement are pending.
+
+Important limitation: adding the user to Administrators does not change the
+current logon token, so `runas` still raises a Windows UAC credential prompt.
+Users without a password (Windows Hello/SSO only) cannot complete that prompt;
+a service-created elevated token is the longer-term design (Milestone 4).
+
 ## Authorization and expiry
 
 - `Allowed Entities` / `Denied Entities` policy lists are resolved to SIDs and

@@ -8,6 +8,11 @@ under the same license.
 - Use the .NET 10 SDK.
 - Build with zero warnings: `dotnet build Sudolet.sln -c Release -warnaserror`
 - Run tests: `dotnet test Sudolet.sln -c Release`
+- On Windows, set `SUDOLET_RUN_WINDOWS_INTEGRATION=1` to run the live pipe,
+  local-user, Administrators-group, and ProgramData storage tests. The
+  installed-service test additionally needs a published `SudoletService.exe`
+  registered as service `Sudolet` and `SUDOLET_RUN_SERVICE_E2E=1`; see
+  `.github/workflows/ci.yml` for the exact runner sequence.
 - Keep the UI view-model and other testable logic in platform-neutral projects
   when practical.
 - Changes touching IPC, impersonation, ACLs, registry policy, or service

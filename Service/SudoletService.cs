@@ -482,10 +482,16 @@ namespace Sudolet
             }
             catch (Exception exception)
             {
-                ApplicationLog.WriteEvent(
-                    string.Format("Unable to create event source: {0}: {1}", exception.GetType().Name, exception.Message),
-                    EventID.DebugMessage,
-                    System.Diagnostics.EventLogEntryType.Warning);
+                try
+                {
+                    ApplicationLog.WriteEvent(
+                        string.Format("Unable to create event source: {0}: {1}", exception.GetType().Name, exception.Message),
+                        EventID.DebugMessage,
+                        System.Diagnostics.EventLogEntryType.Warning);
+                }
+                catch (Exception)
+                {
+                }
             }
 
             try

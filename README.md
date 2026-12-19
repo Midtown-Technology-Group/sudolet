@@ -78,7 +78,7 @@ integration tests must run on a Windows host.
 | `Sudolet.Targeting/` | Target path validation, SHA-256 hashing, and launch command construction. |
 | `Sudolet.Targeting.Tests/` | xUnit tests for target validation and launch command construction. |
 | `Sudolet.UI.Core.Tests/` | xUnit tests for the UI view-model. |
-| `Sudolet.IntegrationTests/` | Windows-only integration tests (pipe ACL/owner, token gating, grant/remove/double-grant, storage ACL/atomic save), run on GitHub Actions. |
+| `Sudolet.IntegrationTests/` | Windows-only integration tests (pipe ACL/owner, token gating, protocol limits, grant/remove/double-grant, storage ACL/atomic save/backup, installed-service E2E), run on GitHub Actions. |
 | `ProcessCommunication/` | Named-pipe server/client, admin-group manipulator, local Administrators group operations. |
 | `Settings/` | Registry-backed policy/preference settings and `UserIdentitySnapshot`. |
 | `UserList/` | Encrypted list of temporarily elevated users and expiration times. |

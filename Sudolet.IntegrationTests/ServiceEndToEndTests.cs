@@ -61,6 +61,8 @@ namespace Sudolet.IntegrationTests
             ElevationStatus second = ElevationStatus.Failed;
             bool removed = false;
             int trackedCount = 0;
+            bool listedAfterGrant = false;
+            bool listedAfterRemoval = true;
             try
             {
                 LocalUserFixture.RunAs(
@@ -75,13 +77,21 @@ namespace Sudolet.IntegrationTests
                     LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
                     () => RunWithRetry(() => second = client.AddUserToAdministratorsGroup("Service E2E test")));
                 Assert.Single(new EncryptedSettings(EncryptedSettings.SettingsFilePath).AddedUserSIDs);
+                LocalUserFixture.RunAs(
+                    LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
+                    () => RunWithRetry(() => listedAfterGrant = client.UserIsInList()));
 
                 LocalUserFixture.RunAs(
                     LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
                     () => RunWithRetry(() => removed = client.RemoveUserFromAdministratorsGroup(RemovalReason.UserRequest)));
                 Assert.False(user.IsInAdministrators(user.UserName));
                 Assert.False(new EncryptedSettings(EncryptedSettings.SettingsFilePath).ContainsSID(userSid));
+                LocalUserFixture.RunAs(
+                    LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
+                    () => RunWithRetry(() => listedAfterRemoval = client.UserIsInList()));
 
+                Assert.True(listedAfterGrant);
+                Assert.False(listedAfterRemoval);
                 Assert.Equal(ElevationStatus.Granted, first);
                 Assert.Equal(ElevationStatus.Granted, second);
                 Assert.Equal(1, trackedCount);

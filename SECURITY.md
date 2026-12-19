@@ -38,5 +38,12 @@ source.
   expected to be in an administrator-only install directory.
 - Installer ACLs, service hardening (e.g. SID type), signing, and key management
   are not yet implemented.
+- `RequireAuthenticationForPrivileges` is currently enforced by the UI process
+  only; a direct named-pipe client can bypass the credential prompt (reason
+  policy is enforced by the service). A service-validated credential proof is
+  planned.
+- The `--run` launcher validates local targets and launches through Windows
+  `runas`, but service-side target hashing/audit, publisher checks, policy
+  enforcement, and shell-verb registration are not yet implemented.
 - The service event log and syslog forwarding may include usernames and request
   reasons; treat log access as sensitive.

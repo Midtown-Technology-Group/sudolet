@@ -19,8 +19,10 @@
   target path validation/hashing and launch command construction live in
   `Sudolet.Targeting` with cross-platform unit tests.
 - Windows integration tests in `Sudolet.IntegrationTests` (pipe access/token
-  rejection, owner verification, grant/remove/double-grant, storage ACL/atomic
-  save/backup recovery) and a `windows-2025` GitHub Actions job.
+  rejection, oversized/slow request handling, owner verification,
+  grant/remove/double-grant, storage ACL/atomic save/backup recovery) and a
+  `windows-2025` GitHub Actions job, including an installed LocalSystem service
+  end-to-end test via `sc.exe`.
 
 ### Security
 - Service-side reason policy validation, immediate rollback on failed add,
