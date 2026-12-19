@@ -16,9 +16,9 @@ by Sinclair Community College or the Make Me Admin maintainers.
 Milestone 1 (modernization and IPC hardening) builds cleanly with zero warnings,
 the UI view-model tests pass, and Windows integration tests run on GitHub-hosted
 `windows-2025` runners (in-process pipe/ACL/user tests and storage ACL tests).
-This is **not yet production-ready**: a real installed service, domain/RDP/UAC
-flows, the WiX installer, signing, and release pipeline still need Windows VM
-validation. See [docs/ROADMAP.md](docs/ROADMAP.md).
+This is **not yet production-ready**: domain/RDP/UAC flows, a standard-user
+interactive desktop, the WiX installer, signing, and release pipeline still
+need Windows VM validation. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Implemented:
 - .NET 10 (`net10.0-windows`), x64, SDK-style projects.

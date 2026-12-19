@@ -930,6 +930,10 @@ namespace Sudolet
             if (!isMember)
             {
                 SecurityIdentifier[] localAdminSids = GetLocalGroupMembers(LocalAdminGroupName);
+                if (localAdminSids == null)
+                {
+                    return false;
+                }
 
                 // We can't use userIdentity.Groups here, because it does not include group memberships
                 // that are used for deny-only.

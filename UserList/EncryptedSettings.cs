@@ -133,12 +133,18 @@ namespace Sudolet
 
                             string quarantineDirectory = directoryPath + ".untrusted-" + Guid.NewGuid().ToString("N");
                             Directory.Move(directoryPath, quarantineDirectory);
+                            LogStorageWarning("Quarantined untrusted Sudolet data directory.");
                         }
                     }
                 }
 
                 Directory.CreateDirectory(directoryPath);
                 DirectoryInfo directory = new DirectoryInfo(directoryPath);
+                if ((directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new InvalidOperationException("The Sudolet data directory must not be a reparse point.");
+                }
+
                 DirectorySecurity currentDirectorySecurity = directory.GetAccessControl();
                 SecurityIdentifier directoryOwner = currentDirectorySecurity.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
                 if ((directoryOwner == null) || (!directoryOwner.Equals(system) && !directoryOwner.Equals(admins)))
@@ -191,6 +197,17 @@ namespace Sudolet
             }
         }
 
+        private static void LogStorageWarning(string message)
+        {
+            try
+            {
+                ApplicationLog.WriteEvent(message, EventID.DebugMessage, System.Diagnostics.EventLogEntryType.Warning);
+            }
+            catch (Exception)
+            {
+            }
+        }
+
         private static string GetEntropyFilePath()
         {
             return Path.Combine(Path.GetDirectoryName(SettingsFilePath), "entropy.bin");
@@ -209,19 +226,31 @@ namespace Sudolet
                 return;
             }
 
+            bool reparse = (file.Attributes & FileAttributes.ReparsePoint) != 0;
+            if (reparse)
+            {
+                if (!isSystem)
+                {
+                    throw new InvalidOperationException("A Sudolet data file is a reparse point.");
+                }
+
+                file.MoveTo(file.FullName + ".untrusted-" + Guid.NewGuid().ToString("N"));
+                LogStorageWarning("Quarantined untrusted Sudolet data file: " + file.Name);
+                return;
+            }
+
             FileSecurity existingFileSecurity = file.GetAccessControl();
             SecurityIdentifier fileOwner = existingFileSecurity.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
             bool trustedOwner = (fileOwner != null) && (fileOwner.Equals(system) || fileOwner.Equals(admins));
-            bool reparse = (file.Attributes & FileAttributes.ReparsePoint) != 0;
-            if (!trustedOwner || reparse)
+            if (!trustedOwner)
             {
                 if (!isSystem)
                 {
                     throw new InvalidOperationException("A Sudolet data file is not trusted.");
                 }
 
-                string quarantinePath = file.FullName + ".untrusted-" + Guid.NewGuid().ToString("N");
-                file.MoveTo(quarantinePath);
+                file.MoveTo(file.FullName + ".untrusted-" + Guid.NewGuid().ToString("N"));
+                LogStorageWarning("Quarantined untrusted Sudolet data file: " + file.Name);
                 return;
             }
 

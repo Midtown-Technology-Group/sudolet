@@ -31,8 +31,9 @@ source.
 
 ## Known limitations
 
-- No Windows runtime security testing, fuzzing of the pipe protocol, or EDR
-  testing has been performed yet.
+- Windows integration and installed-service end-to-end tests run on GitHub-hosted
+  `windows-2025` runners, but there is no non-elevated interactive desktop/RDP/
+  domain VM security validation, pipe protocol fuzzing, or EDR testing yet.
 - Server verification in the UI checks the server executable path; it does not
   yet verify a signed binary or token SID because the service executable path is
   expected to be in an administrator-only install directory.

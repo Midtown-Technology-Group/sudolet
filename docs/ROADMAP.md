@@ -1,6 +1,6 @@
 # Sudolet roadmap
 
-## Milestone 1 (implemented; Windows runtime validation pending)
+## Milestone 1 (implemented; GitHub Windows runner tests pass; VM matrix pending)
 - Fork and rebrand Make Me Admin 2.5.0 as Sudolet (GPLv3; see NOTICE).
 - Port active projects to .NET 10 (`net10.0-windows`, SDK-style projects).
 - Replace WCF localhost IPC with a named-pipe JSON server (interactive local logons only,
@@ -11,8 +11,12 @@
   light/dark theme support, and xUnit view-model tests.
 - Replace `SyslogNet.Client` with an internal dependency-free transport; pin CI build/test,
   CodeQL, dependency review, and Dependabot.
-- Remaining for M1 completion: Windows VM end-to-end test, WiX v6 MSI rebuild, code signing,
-  and release workflow.
+- Windows `windows-2025` GitHub Actions tests cover in-process pipe/ACL/token/owner
+  tests, local-user grant/remove/double-grant, ProgramData storage ACL/atomic
+  save/backup/entropy recovery, pipe framing limits, and an installed LocalSystem
+  service end-to-end grant/remove test.
+- Remaining for M1 completion: Windows 10/11 VM matrix (non-elevated interactive
+  desktop, RDP, UAC, domain), WiX v6 MSI rebuild, code signing, and release workflow.
 
 ## Milestone 2: shell launcher MVP (in progress)
 - Done: `SudoletUI.exe --run <path> [args...]` parser and launch-after-grant flow
