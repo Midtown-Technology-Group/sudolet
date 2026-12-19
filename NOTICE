@@ -15,5 +15,7 @@ Material changes in this fork:
   transport restricted to interactive local logons; removed the remote UI/TCP
   feature.
 - Removed legacy 32-bit build settings and dropped stale backup/test projects.
+- Replaced the WinForms UI with a WPF + MVVM UI and added unit tests.
+- Replaced SyslogNet.Client with an internal syslog transport.
 
 Licensed under the GNU General Public License, version 3. See LICENSE.

@@ -181,20 +181,20 @@ namespace Sudolet
             Task[] tasks = new Task[Settings.SyslogServers.Count];
 
             // Determine the syslog severity for this event, based on the event log entry type.
-            SyslogNet.Client.Severity severity = SyslogNet.Client.Severity.Informational;
+            SyslogSeverity severity = SyslogSeverity.Informational;
             switch (entryType)
             {
                 case System.Diagnostics.EventLogEntryType.Error:
-                    severity = SyslogNet.Client.Severity.Error;
+                    severity = SyslogSeverity.Error;
                     break;
                 case System.Diagnostics.EventLogEntryType.Warning:
-                    severity = SyslogNet.Client.Severity.Warning;
+                    severity = SyslogSeverity.Warning;
                     break;
                 case System.Diagnostics.EventLogEntryType.FailureAudit:
-                    severity = SyslogNet.Client.Severity.Alert;
+                    severity = SyslogSeverity.Alert;
                     break;
                 case System.Diagnostics.EventLogEntryType.SuccessAudit:
-                    severity = SyslogNet.Client.Severity.Notice;
+                    severity = SyslogSeverity.Notice;
                     break;
                 default:
                     break;

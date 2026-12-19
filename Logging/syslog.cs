@@ -1,278 +1,133 @@
-// 
+//
 // Copyright © 2010-2025, Sinclair Community College
 // Licensed under the GNU General Public License, version 3.
-// See the LICENSE file in the project root for full license information.  
+// See the LICENSE file in the project root for full license information.
 //
-// This file is part of Make Me Admin.
-//
-// Make Me Admin is free software: you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation, version 3.
-//
-// Make Me Admin is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with Make Me Admin. If not, see <http://www.gnu.org/licenses/>.
+// Fork modifications: Sudolet (2026) — dependency-free syslog transport.
 //
 
 namespace Sudolet
 {
+    using System;
+    using System.Globalization;
+    using System.Net.Sockets;
+    using System.Text;
+
+    public enum SyslogSeverity
+    {
+        Emergency = 0,
+        Alert = 1,
+        Critical = 2,
+        Error = 3,
+        Warning = 4,
+        Notice = 5,
+        Informational = 6,
+        Debug = 7,
+    }
+
     /// <summary>
-    /// This class allows syslog logging of application events.
+    /// Minimal RFC 3164/5424 syslog sender. Transport failures are ignored; the
+    /// Windows Event Log remains the primary record.
     /// </summary>
     public class Syslog
     {
         private const string AppName = "Sudolet";
+        private readonly string hostname;
+        private readonly int port;
+        private readonly string protocol;
+        private readonly string syslogRfc;
 
-        /// <summary>
-        /// The name or IP address of the syslog server.
-        /// </summary>
-        private string hostname;
-
-        /// <summary>
-        /// The port on which the server communicates.
-        /// </summary>
-        private int port;
-
-        /// <summary>
-        /// The protocol used by the server (UDP or TCP).
-        /// </summary>
-        private string protocol;
-
-        /// <summary>
-        /// The syslog RFC to which the server conforms.
-        /// </summary>
-        private string syslogRFC;
-
-
-        /// <summary>
-        /// Constructor.
-        /// </summary>
-        /// <remarks>
-        /// The protocol is assumed to be UDP.
-        /// </remarks>
-        public Syslog(string Hostname) : this(Hostname, "udp")
+        public Syslog(string hostname)
+            : this(hostname, "udp")
         {
         }
 
-
-        /// <summary>
-        /// Constructor.
-        /// </summary>
-        /// <remarks>
-        /// The syslog RFC is assume to be 3164.
-        /// </remarks>
-        public Syslog(string Hostname, string Protocol) : this(Hostname, 0, Protocol, "3164")
+        public Syslog(string hostname, string protocol)
+            : this(hostname, 0, protocol, "3164")
         {
         }
 
-
-        /// <summary>
-        /// Constructor.
-        /// </summary>
-        /// <remarks>
-        /// The syslog RFC is assume to be 3164.
-        /// </remarks>
-        public Syslog(string Hostname, int Port, string Protocol) : this(Hostname, Port, Protocol, "3164")
+        public Syslog(string hostname, int port, string protocol)
+            : this(hostname, port, protocol, "3164")
         {
         }
 
-
-        /// <summary>
-        /// Constructor.
-        /// </summary>
-        public Syslog(string Hostname, int Port, string Protocol, string RFC)
+        public Syslog(string hostname, int port, string protocol, string rfc)
         {
-            hostname = Hostname;
-            port = Port;
-            protocol = Protocol.ToLowerInvariant();
-            syslogRFC = RFC;
-
-            // If the port is zero, choose a default port based on the protocol being used.
-            if (0 == port)
+            this.hostname = hostname;
+            this.port = port;
+            this.protocol = (protocol ?? "udp").ToLowerInvariant();
+            this.syslogRfc = rfc ?? "3164";
+            if (this.port == 0)
             {
-                switch (protocol)
-                {
-                    case "tcp":
-                        port = 1468;
-                        break;
-                    case "udp":
-                        port = 514;
-                        break;
-                    default:
-                        port = int.MaxValue;
-                        break;
-                }
+                this.port = this.protocol == "tcp" ? 1468 : 514;
             }
         }
 
-
-        /*
-        /// <summary>
-        /// Writes the specified message to syslog as an information event.
-        /// </summary>
-        /// <param name="message">
-        /// The message to be written.
-        /// </param>
-        /// <param name="messageId">
-        /// Identifies the type of message being sent.
-        /// </param>
-        public void WriteInformationEvent(string message, string messageId)
+        public void SendMessage(string message, string messageId, SyslogSeverity severity)
         {
-            SendMessage(message, messageId, SyslogNet.Client.Severity.Informational);
-        }
-
-        public void WriteWarningEvent(string message, string messageId)
-        {
-            SendMessage(message, messageId, SyslogNet.Client.Severity.Warning);
-        }
-
-        public void WriteErrorEvent(string message, string messageId)
-        {
-            SendMessage(message, messageId, SyslogNet.Client.Severity.Error);
-        }
-        */
-
-        /// <summary>
-        /// Sends the message to the syslog server.
-        /// </summary>
-        /// <param name="message">
-        /// The text of the message to be sent.
-        /// </param>
-        /// <param name="messageId">
-        /// The message identifier.
-        /// </param>
-        /// <param name="severity">
-        /// The severity of the message.
-        /// </param>
-        public void SendMessage(string message, string messageId, SyslogNet.Client.Severity severity)
-        {
-            /*
-            System.Net.IPHostEntry hostEntry = null;
+            string payload = this.Format(message, messageId, severity);
+            byte[] data = Encoding.UTF8.GetBytes(payload);
             try
             {
-                hostEntry = System.Net.Dns.GetHostEntry(hostname);
-            }
-            catch (System.Net.Sockets.SocketException)
-            {
-                hostEntry = null;
-            }
+                if (this.protocol == "tcp")
+                {
+                    using (TcpClient client = new TcpClient())
+                    {
+                        IAsyncResult result = client.BeginConnect(this.hostname, this.port, null, null);
+                        if (!result.AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(5)))
+                        {
+                            return;
+                        }
 
-            if (hostEntry == null)
-            {
-                // TODO: Cache these events.                    
+                        client.EndConnect(result);
+                        using (NetworkStream stream = client.GetStream())
+                        {
+                            byte[] framed = Encoding.UTF8.GetBytes(payload.Length + " " + payload);
+                            stream.Write(framed, 0, framed.Length);
+                        }
+                    }
+                }
+                else
+                {
+                    using (UdpClient client = new UdpClient())
+                    {
+                        client.Send(data, data.Length, this.hostname, this.port);
+                    }
+                }
             }
-            else
+            catch (Exception)
             {
-            */
-                SyslogNet.Client.SyslogMessage syslogMessage = new SyslogNet.Client.SyslogMessage(
-                    System.DateTimeOffset.Now,
-                    SyslogNet.Client.Facility.UserLevelMessages,
-                    severity,
+            }
+        }
+
+        private string Format(string message, string messageId, SyslogSeverity severity)
+        {
+            int severityValue = (int)severity;
+            const int facility = 1;
+            int priority = (facility * 8) + severityValue;
+            string safeMessage = (message ?? string.Empty).Replace("\r", " ").Replace("\n", " ");
+            if (this.syslogRfc == "5424")
+            {
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "<{0}>1 {1:yyyy-MM-ddTHH:mm:ss.fffZ} {2} {3} - {4} - {5}",
+                    priority,
+                    DateTime.UtcNow,
                     Settings.FullyQualifiedHostName,
                     AppName,
-                    null,
-                    messageId,
-                    message);
-
-                if (string.Compare(protocol, "TCP", true) == 0)
-                {
-                    if (HostIsAvailableViaTcp(5))
-                    {
-                        Sender.Send(syslogMessage, Serializer);
-                    }
-                    else
-                    {
-                        // TODO: Cache these events.
-                    }
-                }
-                else if (string.Compare(protocol, "UDP", true) == 0)
-                {
-                    Sender.Send(syslogMessage, Serializer);
-                }
-            /*
-            }
-            */
-        }
-
-        /// <summary>
-        /// Gets a message serializer based on the chosen syslog RFC.
-        /// </summary>
-        private SyslogNet.Client.Serialization.ISyslogMessageSerializer Serializer
-        {
-            get
-            {
-                return syslogRFC == "5424"
-                    ? (SyslogNet.Client.Serialization.ISyslogMessageSerializer)new SyslogNet.Client.Serialization.SyslogRfc5424MessageSerializer()
-                    : syslogRFC == "3164"
-                        ? (SyslogNet.Client.Serialization.ISyslogMessageSerializer)new SyslogNet.Client.Serialization.SyslogRfc3164MessageSerializer()
-                        : (SyslogNet.Client.Serialization.ISyslogMessageSerializer)new SyslogNet.Client.Serialization.SyslogLocalMessageSerializer();
-            }
-        }
-
-        /// <summary>
-        /// Gets a message sender based on the chosen protocol.
-        /// </summary>
-        private SyslogNet.Client.Transport.ISyslogMessageSender Sender
-        {
-            get
-            {
-                return (string.Compare(protocol, "TCP", true) == 0)
-                    ? new SyslogNet.Client.Transport.SyslogTcpSender(hostname, port)
-                    : (string.Compare(protocol, "UDP", true) == 0)
-                        ? new SyslogNet.Client.Transport.SyslogUdpSender(hostname, port)
-                        : (SyslogNet.Client.Transport.ISyslogMessageSender)new SyslogNet.Client.Transport.SyslogLocalSender();
-            }
-        }
-
-
-        /// <summary>
-        /// Gets a value indicating whether the syslog host is available via TCP.
-        /// </summary>
-        /// <param name="timeout">
-        /// The timeout, in seconds, to wait for a response from the host.
-        /// </param>
-        /// <returns>
-        /// Returns true if the syslog host is available via TCP.
-        /// </returns>
-        private bool HostIsAvailableViaTcp(double timeout)
-        {
-            bool returnValue = false;
-            using (System.Net.Sockets.TcpClient tcp = new System.Net.Sockets.TcpClient())
-            {
-                System.IAsyncResult asyncResult = tcp.BeginConnect(hostname, port, null, null);
-                System.Threading.WaitHandle waitHandle = asyncResult.AsyncWaitHandle;
-                try
-                {
-                    if (!asyncResult.AsyncWaitHandle.WaitOne(System.TimeSpan.FromSeconds(timeout), false))
-                    {
-                        tcp.Close();
-                        returnValue = false;
-                    }
-
-                    if (tcp.Client != null)
-                    {
-                        if (tcp.Client.Connected)
-                        {
-                            tcp.EndConnect(asyncResult);
-                            returnValue = true;
-                        }
-                        else
-                        {
-                            returnValue = false;
-                        }
-                    }
-                }
-                finally
-                {
-                    waitHandle.Close();
-                }
+                    messageId ?? "-",
+                    safeMessage);
             }
 
-            return returnValue;
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "<{0}>{1:MMM dd HH:mm:ss} {2} {3}: {4}",
+                priority,
+                DateTime.Now,
+                Settings.FullyQualifiedHostName,
+                AppName,
+                safeMessage);
         }
     }
 }

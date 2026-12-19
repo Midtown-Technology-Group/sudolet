@@ -4,10 +4,8 @@
     <RootNamespace>Sudolet</RootNamespace>
     <AssemblyName>SudoletService</AssemblyName>
     <ApplicationIcon>Resources\SecurityLock.ico</ApplicationIcon>
-    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\CommonAssemblyInfo.cs" Link="Properties\CommonAssemblyInfo.cs" />
     <Compile Remove="ProjectInstaller.cs;ProjectInstaller.Designer.cs" />
     <EmbeddedResource Remove="ProjectInstaller*.resx" />
     <ProjectReference Include="..\Enumerations\Enumerations.csproj" />

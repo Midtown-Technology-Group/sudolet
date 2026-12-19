@@ -1,0 +1,274 @@
+namespace Sudolet.UI.Core.Tests
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Sudolet;
+    using Sudolet.UI.Core;
+    using Xunit;
+
+    public sealed class ElevationViewModelTests
+    {
+        [Fact]
+        public async Task Initialize_authorized_standard_user_shows_grant_state()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false };
+            ElevationViewModel vm = Create(client, new FakeSettings());
+
+            await vm.InitializeAsync();
+
+            Assert.True(vm.IsAuthorized);
+            Assert.False(vm.IsAdministrator);
+            Assert.True(vm.CanGrant);
+            Assert.False(vm.CanRemove);
+            Assert.Equal(UiStrings.StandardUserTitle, vm.StatusTitle);
+            Assert.True(vm.GrantCommand.CanExecute(null));
+        }
+
+        [Fact]
+        public async Task Initialize_unauthorized_user_disables_grant()
+        {
+            FakeClient client = new FakeClient { Authorized = false, InList = false };
+            ElevationViewModel vm = Create(client, new FakeSettings());
+
+            await vm.InitializeAsync();
+
+            Assert.False(vm.IsAuthorized);
+            Assert.False(vm.CanGrant);
+            Assert.Equal(UiStrings.UnauthorizedTitle, vm.StatusTitle);
+        }
+
+        [Fact]
+        public async Task Initialize_existing_member_shows_administrator_state()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = true };
+            ElevationViewModel vm = Create(client, new FakeSettings());
+
+            await vm.InitializeAsync();
+
+            Assert.True(vm.IsAdministrator);
+            Assert.True(vm.CanRemove);
+            Assert.False(vm.CanGrant);
+            Assert.Equal(UiStrings.AdministratorTitle, vm.StatusTitle);
+        }
+
+        [Fact]
+        public async Task Grant_requires_reason_when_configured_and_calls_add()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false };
+            FakePrompts prompts = new FakePrompts { ReasonResult = "Install printer driver" };
+            FakeSettings settings = new FakeSettings { PromptForReason = ReasonPrompt.Required, AllowFreeTextReason = true };
+            ElevationViewModel vm = Create(client, settings, prompts);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal("Install printer driver", prompts.LastReason);
+            Assert.True(client.AddCalled);
+            Assert.True(vm.IsAdministrator);
+            Assert.True(client.InList);
+        }
+
+        [Fact]
+        public async Task Grant_cancelled_reason_does_not_add()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false };
+            FakePrompts prompts = new FakePrompts { ReasonResult = null };
+            FakeSettings settings = new FakeSettings { PromptForReason = ReasonPrompt.Required };
+            ElevationViewModel vm = Create(client, settings, prompts);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.False(client.AddCalled);
+            Assert.False(vm.IsAdministrator);
+            Assert.True(vm.HasError);
+        }
+
+        [Fact]
+        public async Task Grant_cancelled_authentication_does_not_add()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false };
+            FakePrompts prompts = new FakePrompts { Authenticated = false };
+            FakeSettings settings = new FakeSettings { RequireAuthenticationForPrivileges = true };
+            ElevationViewModel vm = Create(client, settings, prompts);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.False(client.AddCalled);
+            Assert.Equal(UiStrings.AuthenticationCancelled, vm.ErrorMessage);
+        }
+
+        [Fact]
+        public async Task Grant_service_unavailable_shows_friendly_error()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false, ThrowOnAdd = new IOException("pipe unavailable") };
+            ElevationViewModel vm = Create(client, new FakeSettings());
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.True(vm.HasError);
+            Assert.Contains(UiStrings.ServiceUnavailable, vm.ErrorMessage);
+            Assert.False(vm.IsAdministrator);
+        }
+
+        [Fact]
+        public async Task Remove_requests_removal_and_updates_state()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = true };
+            ElevationViewModel vm = Create(client, new FakeSettings());
+            await vm.InitializeAsync();
+
+            await vm.RemoveCommand.ExecuteAsync(null);
+
+            Assert.Equal(RemovalReason.UserRequest, client.LastRemovalReason);
+            Assert.False(vm.IsAdministrator);
+            Assert.False(client.InList);
+        }
+
+        [Fact]
+        public async Task Reason_prompt_offers_other_when_free_text_allowed()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false };
+            FakePrompts prompts = new FakePrompts { ReasonResult = "Other: custom" };
+            FakeSettings settings = new FakeSettings
+            {
+                PromptForReason = ReasonPrompt.Optional,
+                AllowFreeTextReason = true,
+                CannedReasons = new[] { "Install software" },
+            };
+            ElevationViewModel vm = Create(client, settings, prompts);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Contains(UiStrings.OtherReason, prompts.LastOptions);
+            Assert.True(client.AddCalled);
+        }
+
+        [Fact]
+        public async Task Refresh_notifies_when_admin_rights_are_removed_externally()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = true };
+            ElevationViewModel vm = Create(client, new FakeSettings());
+            await vm.InitializeAsync();
+            int removedEvents = 0;
+            vm.AdministratorRemoved += (sender, args) => removedEvents++;
+
+            client.InList = false;
+            await vm.RefreshAsync();
+
+            Assert.False(vm.IsAdministrator);
+            Assert.Equal(1, removedEvents);
+            Assert.Equal(UiStrings.StandardUserTitle, vm.StatusTitle);
+        }
+
+        [Fact]
+        public async Task Refresh_does_not_repeat_removed_notification_when_not_admin()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = true };
+            ElevationViewModel vm = Create(client, new FakeSettings());
+            await vm.InitializeAsync();
+            int removedEvents = 0;
+            vm.AdministratorRemoved += (sender, args) => removedEvents++;
+
+            await vm.RefreshAsync();
+
+            Assert.True(vm.IsAdministrator);
+            Assert.Equal(0, removedEvents);
+        }
+
+        private static ElevationViewModel Create(FakeClient client, FakeSettings settings, FakePrompts? prompts = null)
+        {
+            return new ElevationViewModel(client, settings, prompts ?? new FakePrompts());
+        }
+
+        private sealed class FakeClient : IElevationClient
+        {
+            public bool Authorized { get; set; }
+
+            public bool InList { get; set; }
+
+            public bool AddCalled { get; private set; }
+
+            public Exception? ThrowOnAdd { get; set; }
+
+            public RemovalReason? LastRemovalReason { get; private set; }
+
+            public Task<bool> UserIsAuthorizedLocallyAsync(CancellationToken cancellationToken = default)
+            {
+                return Task.FromResult(this.Authorized);
+            }
+
+            public Task<bool> UserIsInListAsync(CancellationToken cancellationToken = default)
+            {
+                return Task.FromResult(this.InList);
+            }
+
+            public Task AddUserToAdministratorsGroupAsync(CancellationToken cancellationToken = default)
+            {
+                if (this.ThrowOnAdd != null)
+                {
+                    throw this.ThrowOnAdd;
+                }
+
+                this.AddCalled = true;
+                this.InList = true;
+                return Task.CompletedTask;
+            }
+
+            public Task RemoveUserFromAdministratorsGroupAsync(RemovalReason reason, CancellationToken cancellationToken = default)
+            {
+                this.LastRemovalReason = reason;
+                this.InList = false;
+                return Task.CompletedTask;
+            }
+        }
+
+        private sealed class FakeSettings : IElevationSettings
+        {
+            public ReasonPrompt PromptForReason { get; set; } = ReasonPrompt.None;
+
+            public bool AllowFreeTextReason { get; set; }
+
+            public string[] CannedReasons { get; set; } = Array.Empty<string>();
+
+            public int MaximumReasonLength { get; set; } = 333;
+
+            public bool RequireAuthenticationForPrivileges { get; set; }
+        }
+
+        private sealed class FakePrompts : IElevationPrompts
+        {
+            public bool Authenticated { get; set; } = true;
+
+            public string? ReasonResult { get; set; } = "Test reason";
+
+            public string? LastReason { get; private set; }
+
+            public IReadOnlyList<string> LastOptions { get; private set; } = Array.Empty<string>();
+
+            public Task<bool> AuthenticateAsync(CancellationToken cancellationToken = default)
+            {
+                return Task.FromResult(this.Authenticated);
+            }
+
+            public Task<string?> RequestReasonAsync(
+                ReasonPrompt promptForReason,
+                bool allowFreeTextReason,
+                IReadOnlyList<string> cannedReasons,
+                string otherReasonText,
+                int maximumReasonLength,
+                CancellationToken cancellationToken = default)
+            {
+                this.LastOptions = cannedReasons;
+                this.LastReason = this.ReasonResult;
+                return Task.FromResult(this.ReasonResult);
+            }
+        }
+    }
+}

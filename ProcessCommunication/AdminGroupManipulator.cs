@@ -18,7 +18,7 @@ namespace Sudolet
     /// </summary>
     public class AdminGroupManipulator
     {
-        public void AddUserToAdministratorsGroup(WindowsIdentity userIdentity, string remoteAddress = null)
+        public void AddUserToAdministratorsGroup(UserIdentitySnapshot userIdentity, string remoteAddress = null)
         {
             if (userIdentity == null)
             {
@@ -38,15 +38,15 @@ namespace Sudolet
             LocalAdministratorGroup.AddUser(userIdentity, expirationTime, remoteAddress);
         }
 
-        public void RemoveUserFromAdministratorsGroup(WindowsIdentity userIdentity, RemovalReason reason)
+        public void RemoveUserFromAdministratorsGroup(UserIdentitySnapshot userIdentity, RemovalReason reason)
         {
             if (userIdentity != null)
             {
-                LocalAdministratorGroup.RemoveUser(userIdentity.User, reason);
+                LocalAdministratorGroup.RemoveUser(userIdentity.UserSid, reason);
             }
         }
 
-        public bool UserIsInList(WindowsIdentity userIdentity)
+        public bool UserIsInList(UserIdentitySnapshot userIdentity)
         {
             if (userIdentity == null)
             {
@@ -54,7 +54,7 @@ namespace Sudolet
             }
 
             EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-            return encryptedSettings.ContainsSID(userIdentity.User);
+            return encryptedSettings.ContainsSID(userIdentity.UserSid);
         }
 
         public bool UserSessionIsInList(int sessionID)
@@ -69,7 +69,7 @@ namespace Sudolet
             return encryptedSettings.ContainsSID(sid);
         }
 
-        public bool UserIsAuthorizedLocally(WindowsIdentity userIdentity)
+        public bool UserIsAuthorizedLocally(UserIdentitySnapshot userIdentity)
         {
             if (userIdentity == null)
             {
@@ -79,17 +79,7 @@ namespace Sudolet
             return Settings.UserIsAuthorizedLocally(userIdentity);
         }
 
-        public bool UserIsAuthorizedRemotely(WindowsIdentity userIdentity)
-        {
-            if (userIdentity == null)
-            {
-                return false;
-            }
-
-            return Settings.UserIsAuthorizedRemotely(userIdentity);
-        }
-
-        public static int GetTimeoutForUser(WindowsIdentity userIdentity)
+        public static int GetTimeoutForUser(UserIdentitySnapshot userIdentity)
         {
             Dictionary<string, string> overrides = Settings.TimeoutOverrides;
             int timeoutMinutes = Settings.AdminRightsTimeout;
@@ -99,16 +89,16 @@ namespace Sudolet
                 return timeoutMinutes;
             }
 
-            if (userIdentity.User != null && overrides.ContainsKey(userIdentity.User.Value))
+            if (overrides.ContainsKey(userIdentity.UserSid.Value))
             {
                 int overrideMinutes;
-                if (int.TryParse(overrides[userIdentity.User.Value], out overrideMinutes))
+                if (int.TryParse(overrides[userIdentity.UserSid.Value], out overrideMinutes))
                 {
                     timeoutMinutes = Math.Max(timeoutMinutes, overrideMinutes);
                 }
             }
 
-            foreach (SecurityIdentifier sid in userIdentity.Groups)
+            foreach (SecurityIdentifier sid in userIdentity.GroupSids)
             {
                 if (overrides.ContainsKey(sid.Value))
                 {
@@ -121,6 +111,16 @@ namespace Sudolet
             }
 
             return timeoutMinutes;
+        }
+
+        public static int GetTimeoutForUser(WindowsIdentity userIdentity)
+        {
+            if (userIdentity == null)
+            {
+                return Settings.AdminRightsTimeout;
+            }
+
+            return GetTimeoutForUser(UserIdentitySnapshot.Capture(userIdentity));
         }
     }
 }

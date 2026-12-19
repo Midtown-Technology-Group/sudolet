@@ -5,6 +5,5 @@
     <AssemblyName>LsaLogonSessions</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\CommonAssemblyInfo.cs" Link="Properties\CommonAssemblyInfo.cs" />
   </ItemGroup>
 </Project>

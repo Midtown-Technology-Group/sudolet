@@ -21,9 +21,7 @@
 namespace Sudolet
 {
     using System;
-    using System.DirectoryServices.AccountManagement;
     using System.Security.Principal;
-    using System.ServiceModel;
 
     /// <summary>
     /// This class allows management of the local Administrators group.
@@ -178,37 +176,35 @@ namespace Sudolet
         /// </param>
         public static void AddUser(WindowsIdentity userIdentity, DateTime? expirationTime, string remoteAddress)
         {
-            // TODO: Only do this if the user is not a member of the group?
-            
+            AddUser(UserIdentitySnapshot.Capture(userIdentity), expirationTime, remoteAddress);
+        }
+
+        public static void AddUser(UserIdentitySnapshot userIdentity, DateTime? expirationTime, string remoteAddress)
+        {
+            if (userIdentity == null)
+            {
+                return;
+            }
+
             bool userIsAuthorized = Settings.UserIsAuthorizedLocally(userIdentity);
             if (!string.IsNullOrEmpty(remoteAddress))
-            { // Request is from a remote computer. Check the remote authorization list.
+            {
                 userIsAuthorized &= Settings.UserIsAuthorizedRemotely(userIdentity);
             }
 
             if (
                 (!string.IsNullOrEmpty(LocalAdminGroupName)) &&
-                (userIdentity.User != null) && 
-                (userIdentity.Groups != null) && 
+                (userIdentity.UserSid != null) &&
+                (userIdentity.GroupSids != null) &&
                 (userIsAuthorized)
                )
             {
-#if DEBUG
-                if (expirationTime.HasValue)
-                {
-                    ApplicationLog.WriteEvent(string.Format("Adding user with expiration time of {0}.", expirationTime), EventID.DebugMessage, System.Diagnostics.EventLogEntryType.Information);
-                }
-                else
-                {
-                    ApplicationLog.WriteEvent("Adding user with null expiration time.", EventID.DebugMessage, System.Diagnostics.EventLogEntryType.Information);
-                }
-#endif
-
-                // Save the user's information to the list of users.
                 EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-                encryptedSettings.AddUser(userIdentity, expirationTime, remoteAddress);
-
-                AddUserToAdministrators(userIdentity.User);
+                encryptedSettings.AddUser(userIdentity.UserSid, userIdentity.Name, expirationTime, remoteAddress);
+                if (!AddUserToAdministrators(userIdentity.UserSid))
+                {
+                    encryptedSettings.RemoveUser(userIdentity.UserSid);
+                }
             }
         }
 
@@ -249,10 +245,14 @@ namespace Sudolet
             if ((!string.IsNullOrEmpty(LocalAdminGroupName)) && (userSid != null))
             {
                 SecurityIdentifier[] localAdminSids = GetLocalGroupMembers(LocalAdminGroupName);
+                if (localAdminSids == null)
+                {
+                    return;
+                }
 
                 foreach (SecurityIdentifier sid in localAdminSids)
                 {
-                    if (sid == userSid)
+                    if ((sid != null) && sid.Equals(userSid))
                     {
                         string accountName = GetAccountNameFromSID(userSid);
                         int result = RemoveLocalGroupMembers(LocalAdminGroupName, userSid);
@@ -300,7 +300,7 @@ namespace Sudolet
                                         sendToSessionId = sessionId;
                                     }
                                     sessionIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId);
-                                    if ((sessionIdentity != null) && (sessionIdentity.User == userSid))
+                                    if ((sessionIdentity != null) && sessionIdentity.User.Equals(userSid))
                                     {
                                         userIdentity = sessionIdentity;
                                     }
@@ -357,7 +357,7 @@ namespace Sudolet
                 {
                     foreach (SecurityIdentifier sid in localAdminSids)
                     {
-                        if (sid == addedUserList[i])
+                        if ((sid != null) && sid.Equals(addedUserList[i]))
                         {
                             sidFoundInAdminsGroup = true;
                             break;
@@ -393,7 +393,7 @@ namespace Sudolet
                             foreach (int sessionId in loggedOnSessionIDs)
                             {
                                 sessionIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId);
-                                if ((sessionIdentity != null) && (sessionIdentity.User == addedUserList[i]))
+                                if ((sessionIdentity != null) && sessionIdentity.User.Equals(addedUserList[i]))
                                 {
                                     userIdentity = sessionIdentity;
                                     break;
@@ -457,7 +457,7 @@ namespace Sudolet
                             foreach (int sessionId in loggedOnSessionIDs)
                             {
                                 sessionIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId);
-                                if ((sessionIdentity != null) && (sessionIdentity.User == addedUserList[i]))
+                                if ((sessionIdentity != null) && sessionIdentity.User.Equals(addedUserList[i]))
                                 {
                                     userIdentity = sessionIdentity;
                                     break;
@@ -690,26 +690,35 @@ namespace Sudolet
             IntPtr Resume = IntPtr.Zero;
 
             int val = NativeMethods.NetLocalGroupGetMembers(null, GroupName, 0, out buffer, -1, out int EntriesRead, out int TotalEntries, Resume);
-            if (EntriesRead > 0)
+            try
             {
-                returnValue = new SecurityIdentifier[EntriesRead];
-                NativeMethods.LOCALGROUP_MEMBERS_INFO_0[] Members = new NativeMethods.LOCALGROUP_MEMBERS_INFO_0[EntriesRead];
-                IntPtr iter = buffer;
-                for (int i = 0; i < EntriesRead; i++)
+                if (val == 0 && EntriesRead > 0)
                 {
-                    Members[i] = (NativeMethods.LOCALGROUP_MEMBERS_INFO_0)System.Runtime.InteropServices.Marshal.PtrToStructure(iter, typeof(NativeMethods.LOCALGROUP_MEMBERS_INFO_0));
-                    iter = (IntPtr)((long)iter + System.Runtime.InteropServices.Marshal.SizeOf(typeof(NativeMethods.LOCALGROUP_MEMBERS_INFO_0)));
-                    if (Members[i].lgrmi0_sid != IntPtr.Zero)
+                    returnValue = new SecurityIdentifier[EntriesRead];
+                    NativeMethods.LOCALGROUP_MEMBERS_INFO_0[] Members = new NativeMethods.LOCALGROUP_MEMBERS_INFO_0[EntriesRead];
+                    IntPtr iter = buffer;
+                    for (int i = 0; i < EntriesRead; i++)
                     {
-                        SecurityIdentifier sid = new SecurityIdentifier(Members[i].lgrmi0_sid);
-                        returnValue[i] = sid;
-                    }
-                    else
-                    {
-                        returnValue[i] = null;
+                        Members[i] = (NativeMethods.LOCALGROUP_MEMBERS_INFO_0)System.Runtime.InteropServices.Marshal.PtrToStructure(iter, typeof(NativeMethods.LOCALGROUP_MEMBERS_INFO_0));
+                        iter = (IntPtr)((long)iter + System.Runtime.InteropServices.Marshal.SizeOf(typeof(NativeMethods.LOCALGROUP_MEMBERS_INFO_0)));
+                        if (Members[i].lgrmi0_sid != IntPtr.Zero)
+                        {
+                            SecurityIdentifier sid = new SecurityIdentifier(Members[i].lgrmi0_sid);
+                            returnValue[i] = sid;
+                        }
+                        else
+                        {
+                            returnValue[i] = null;
+                        }
                     }
                 }
-                NativeMethods.NetApiBufferFree(buffer);
+            }
+            finally
+            {
+                if (buffer != IntPtr.Zero)
+                {
+                    NativeMethods.NetApiBufferFree(buffer);
+                }
             }
             return returnValue;
         }
@@ -735,10 +744,14 @@ namespace Sudolet
             SecurityIdentifier[] localAdminSids = GetLocalGroupMembers(LocalAdminGroupName);
 
             bool isMember = false;
+            if (localAdminSids == null)
+            {
+                return false;
+            }
 
             foreach (SecurityIdentifier sid in localAdminSids)
             {
-                isMember = sid.Equals(userIdentity.User);
+                isMember = (sid != null) && sid.Equals(userIdentity.User);
                 if (isMember) { break; }
             }
 
@@ -767,6 +780,10 @@ namespace Sudolet
                 // We can't use userIdentity.Groups here, because it does not include group memberships
                 // that are used for deny-only.
                 SecurityIdentifier[] groupSids = LsaLogonSessions.LogonSessions.GetGroupMemberships(userIdentity.Token);
+                if (groupSids == null)
+                {
+                    return false;
+                }
 
                 foreach (SecurityIdentifier userGroupSid in groupSids)
                 {

@@ -1,4 +1,4 @@
-﻿// 
+// 
 // Copyright © 2010-2025, Sinclair Community College
 // Licensed under the GNU General Public License, version 3.
 // See the LICENSE file in the project root for full license information.  
@@ -20,9 +20,13 @@
 
 namespace LsaLogonSessions
 {
+    using System.Runtime.InteropServices;
+
     /// <summary>
     /// Identifies the user associated with an access token.
     /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+#pragma warning disable CS0649 // Fields are populated by the Windows marshaller.
     internal struct TOKEN_USER
     {
         /// <summary>
@@ -30,4 +34,5 @@ namespace LsaLogonSessions
         /// </summary>
         public SID_AND_ATTRIBUTES User;
     }
+#pragma warning restore CS0649
 }

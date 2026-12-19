@@ -6,10 +6,19 @@
 - Forked and rebranded as Sudolet (product, service, event source, registry keys, namespace).
 - Ported all active projects to .NET 10 (`net10.0-windows`).
 - Replaced WCF named-pipe/TCP service host with local named-pipe JSON IPC; removed remote UI/TCP feature.
-- Removed stale remote/installer test/backup projects from active build.
+- Replaced the WinForms UI with a WPF + MVVM UI (`Sudolet.UI`) backed by a testable
+  `Sudolet.UI.Core` view-model with light/dark themes and xUnit tests.
+- Replaced `SyslogNet.Client` with a dependency-free syslog transport and removed legacy
+  installer/custom-action/test projects from the active build.
+- Added GitHub Actions CI (Linux and Windows build/test), CodeQL, dependency review,
+  and Dependabot configuration.
 
 ### Security
-- Named pipe allows interactive local logons only and verifies caller identity by impersonation.
+- Named-pipe server uses an explicit ACL, `FirstPipeInstance`, pre-armed instances,
+  bounded reads, two-second timeouts, source-generated JSON, and structured error codes.
+- Caller identity is snapshotted while impersonating and impersonation is reverted
+  before privileged work; interactive-local-logon only (remote-interactive rejected).
+- Named-pipe client verifies the server process executable path before sending requests.
 
 All notable changes to this project will be documented in this file.
 

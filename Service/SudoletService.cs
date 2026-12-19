@@ -207,16 +207,19 @@ namespace Sudolet
                     int sendToSessionId = 0;
                     bool performRemoval = true;
                     int[] currentSessionIds = LsaLogonSessions.LogonSessions.GetLoggedOnUserSessionIds();
-                    foreach (int sessionId in currentSessionIds)
+                    if (currentSessionIds != null)
                     {
-                        if (LsaLogonSessions.LogonSessions.GetSidForSessionId(sessionId) == prin.Sid)
+                        foreach (int sessionId in currentSessionIds)
                         {
-                            sendToSessionId = sessionId;
-                        }
-                        sessionIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId);
-                        if ((sessionIdentity != null) && (sessionIdentity.User == prin.Sid))
-                        {
-                            userIdentity = sessionIdentity;
+                            if (LsaLogonSessions.LogonSessions.GetSidForSessionId(sessionId) == prin.Sid)
+                            {
+                                sendToSessionId = sessionId;
+                            }
+                            sessionIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId);
+                            if ((sessionIdentity != null) && sessionIdentity.User == prin.Sid)
+                            {
+                                userIdentity = sessionIdentity;
+                            }
                         }
                     }
 
@@ -450,14 +453,17 @@ namespace Sudolet
                     // For any user that is still logged on, remove their SID from the list of
                     // SIDs to be removed from Administrators. That is, let the users who are still
                     // logged on stay in the Administrators group.
-                    foreach (int id in sessionIds)
+                    if (sessionIds != null)
                     {
-                        SecurityIdentifier sid = LsaLogonSessions.LogonSessions.GetSidForSessionId(id);
-                        if (sid != null)
+                        foreach (int id in sessionIds)
                         {
-                            if (sidsToRemove.Contains(sid))
+                            SecurityIdentifier sid = LsaLogonSessions.LogonSessions.GetSidForSessionId(id);
+                            if (sid != null)
                             {
-                                sidsToRemove.Remove(sid);
+                                if (sidsToRemove.Contains(sid))
+                                {
+                                    sidsToRemove.Remove(sid);
+                                }
                             }
                         }
                     }
@@ -500,17 +506,6 @@ namespace Sudolet
 
                     if (null != userIdentity)
                     {
-                        //AdminGroupManipulator adminGroupManipulator = new AdminGroupManipulator();
-                        //bool userIsAuthorizedForAutoAdd = adminGroupManipulator.UserIsAuthorizedForAutomatic();
-                        
-                        /*
-                        NetNamedPipeBinding binding = new NetNamedPipeBinding(NetNamedPipeSecurityMode.Transport);
-                        ChannelFactory<IAdminGroup> namedPipeFactory = new ChannelFactory<IAdminGroup>(binding, Settings.NamedPipeServiceBaseAddress);
-                        IAdminGroup channel = namedPipeFactory.CreateChannel();
-                        bool userIsAuthorizedForAutoAdd = channel.UserIsAuthorizedForAutomatic(userIdentity.User, userIdentity.Groups);
-                        namedPipeFactory.Close();
-                        */
-
                         // If the user is in the automatic add list, then add them to the Administrators group.
                         if (
                             (Settings.AutomaticAddAllowed != null) &&

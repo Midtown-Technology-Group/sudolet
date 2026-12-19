@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Sudolet.UI</RootNamespace>
+    <AssemblyName>SudoletUI</AssemblyName>
+    <ApplicationIcon>Resources\Sudolet.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Sudolet.UI.Core\Sudolet.UI.Core.csproj" />
+    <ProjectReference Include="..\Enumerations\Enumerations.csproj" />
+    <ProjectReference Include="..\Logging\Logging.csproj" />
+    <ProjectReference Include="..\ProcessCommunication\ProcessCommunication.csproj" />
+    <ProjectReference Include="..\Settings\Settings.csproj" />
+    <ProjectReference Include="..\UserList\UserList.csproj" />
+  </ItemGroup>
+</Project>

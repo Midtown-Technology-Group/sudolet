@@ -19,10 +19,6 @@ namespace Sudolet
 
         bool UserIsInList();
 
-        bool UserSessionIsInList(int sessionID);
-
         bool UserIsAuthorizedLocally();
-
-        bool UserIsAuthorizedRemotely();
     }
 }

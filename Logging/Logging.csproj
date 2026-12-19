@@ -5,10 +5,8 @@
     <AssemblyName>Logging</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\CommonAssemblyInfo.cs" Link="Properties\CommonAssemblyInfo.cs" />
     <ProjectReference Include="..\Enumerations\Enumerations.csproj" />
     <ProjectReference Include="..\Settings\Settings.csproj" />
     <PackageReference Include="System.Diagnostics.EventLog" Version="10.0.0" />
-    <PackageReference Include="SyslogNet.Client" Version="0.3.3" />
   </ItemGroup>
 </Project>

@@ -151,14 +151,19 @@ namespace Sudolet
         /// </param>
         public void AddUser(WindowsIdentity userIdentity, DateTime? expirationTime, string remoteAddress)
         {
-            if (this.AddedUsers.Contains(userIdentity.User))
+            this.AddUser(userIdentity.User, userIdentity.Name, expirationTime, remoteAddress);
+        }
+
+        public void AddUser(SecurityIdentifier userSecurityIdentifier, string userName, DateTime? expirationTime, string remoteAddress)
+        {
+            if (this.AddedUsers.Contains(userSecurityIdentifier))
             { // The user is already in the list.
-                if (this.AddedUsers[userIdentity.User].ExpirationTime.HasValue)
+                if (this.AddedUsers[userSecurityIdentifier].ExpirationTime.HasValue)
                 {
                     if (expirationTime.HasValue)
                     {
                         // Choose the earlier of the two expiration times.
-                        this.AddedUsers[userIdentity.User].ExpirationTime = DateTime.FromFileTime(Math.Min(expirationTime.Value.ToFileTime(), this.AddedUsers[userIdentity.User].ExpirationTime.Value.ToFileTime()));
+                        this.AddedUsers[userSecurityIdentifier].ExpirationTime = DateTime.FromFileTime(Math.Min(expirationTime.Value.ToFileTime(), this.AddedUsers[userSecurityIdentifier].ExpirationTime.Value.ToFileTime()));
                     }
                     else
                     { // expirationTime doesn't have a value, but the currently-stored user does.
@@ -167,12 +172,12 @@ namespace Sudolet
                 }
                 else if (expirationTime.HasValue)
                 { // The currently-stored user does not have an expiration value, but expirationTime does.
-                    this.AddedUsers[userIdentity.User].ExpirationTime = expirationTime;
+                    this.AddedUsers[userSecurityIdentifier].ExpirationTime = expirationTime;
                 }
             }
             else
             { // The user is not already in the list.
-                this.AddedUsers.Add(new User(userIdentity, expirationTime, remoteAddress));
+                this.AddedUsers.Add(new User(userSecurityIdentifier, userName, expirationTime, remoteAddress));
             }
             this.Save();
         }

@@ -1,0 +1,42 @@
+# Security policy
+
+## Supported versions
+
+Sudolet `3.x` (development on `main`) is the only supported line. It is not yet
+recommended for production deployment until Windows end-to-end testing and MSI
+packaging are complete.
+
+## Reporting a vulnerability
+
+Please report suspected vulnerabilities privately through GitHub Security
+Advisories ("Report a vulnerability") on the Sudolet repository. Do not open a
+public issue with exploit details. Include affected version, reproduction steps,
+and impact; allow time for a fix before disclosure. If the repository is not yet
+public, contact the maintainers through the private channel used to share this
+source.
+
+## Security model
+
+- The UI runs as the invoking standard user and has no elevated code paths.
+- The service runs as `LocalSystem`; it exposes only four admin-group methods over
+  the local named pipe `Sudolet.AdminGroup`.
+- The pipe is restricted to interactive local logons (remote-interactive
+  `S-1-5-14` tokens are rejected). The remote UI/TCP feature from Make Me Admin
+  has been removed.
+- Caller identity is snapshotted while impersonating and impersonation is always
+  reverted before privileged work; failure to revert fails fast.
+- Authorization uses SID matching from `Allowed Entities` / `Denied Entities`
+  policy; denied always takes precedence over allowed.
+- Temporary membership expiry and logoff cleanup are enforced by the service.
+
+## Known limitations
+
+- No Windows runtime security testing, fuzzing of the pipe protocol, or EDR
+  testing has been performed yet.
+- Server verification in the UI checks the server executable path; it does not
+  yet verify a signed binary or token SID because the service executable path is
+  expected to be in an administrator-only install directory.
+- Installer ACLs, service hardening (e.g. SID type), signing, and key management
+  are not yet implemented.
+- The service event log and syslog forwarding may include usernames and request
+  reasons; treat log access as sensitive.

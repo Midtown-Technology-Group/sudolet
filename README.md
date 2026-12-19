@@ -1,45 +1,91 @@
 # Sudolet
 
 Sudolet is a Windows local-administrator elevation tool for domain-joined
-workstations where per-app EPM/Intune is not available. It is a fork of
-[Make Me Admin](https://github.com/pseymour/MakeMeAdmin) v2.5.0, rebranded and
-ported to .NET 10.
+workstations that do not have per-app EPM/Intune. A standard user requests
+temporary membership in the local Administrators group, provides a reason, and
+loses membership when the timeout expires or when they sign out. Requests and
+expiry events are recorded in the Windows Event Log and can be forwarded to
+syslog.
 
-## Current state (development)
+Sudolet is a fork of [Make Me Admin](https://github.com/pseymour/MakeMeAdmin)
+v2.5.0, rebranded and ported to .NET 10. It is not affiliated with or endorsed
+by Sinclair Community College or the Make Me Admin maintainers.
 
-This branch is the first modernization milestone:
-- .NET 10 (`net10.0-windows`), SDK-style projects, WiX/SQL/etc. legacy build
-  projects removed from the active solution.
-- Local IPC is a named-pipe JSON transport restricted to interactive local
-  logons (impersonates the connecting client, checks `NT AUTHORITY\INTERACTIVE`,
-  and runs authorization as the caller). WCF and the remote UI/TCP feature are
-  gone.
-- Rebranded service/event-source/registry identifiers to `Sudolet`
-  (`SOFTWARE\Sudolet`, `SOFTWARE\Policies\Sudolet`, event source
-  `Sudolet`, pipe `Sudolet.AdminGroup`).
-- The existing WinForms UI and elevation/expiry logic are retained.
+## Status
 
-The UAC-prompt interception and shell-verb launcher features are next; this is
-not yet production-ready and has not been exercised on a Windows host yet.
+Milestone 1 (modernization and IPC hardening) builds cleanly with zero warnings,
+and the UI view-model tests pass. This is **not yet production-ready**: there is
+no Windows runtime test evidence yet, and the WiX installer/signing/release
+pipeline still needs to be rebuilt for the .NET 10 payloads. See
+[docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Build
+Implemented:
+- .NET 10 (`net10.0-windows`), x64, SDK-style projects.
+- WPF UI (`SudoletUI.exe`) using MVVM with a platform-neutral, unit-tested
+  `Sudolet.UI.Core` project. Supports light/dark themes and Windows credential
+  prompts.
+- Windows service (`SudoletService.exe`, service name `Sudolet`) with named-pipe
+  JSON IPC replacing WCF. The remote UI/TCP feature has been removed.
+- Pipe hardening: explicit pipe ACL (SYSTEM, Administrators, INTERACTIVE read/write
+  only), `FirstPipeInstance`, pre-armed listeners, bounded reads with timeouts,
+  source-generated JSON, interactive-local-logon checks (rejects `S-1-5-14`
+  remote-interactive logons), and client verification of the server executable
+  path.
+- Caller impersonation is captured into an immutable `UserIdentitySnapshot` and
+  reverted (fail-fast if `RevertToSelf` fails) before any privileged work runs as
+  SYSTEM.
+- US English UI strings; upstream da/de/fr resource files are not yet ported to
+  the new WPF UI.
+- Dependency-free syslog transport replacing `SyslogNet.Client`.
 
-```powershell
-dotnet build Sudolet.sln
+Not implemented yet:
+- Shell launcher and UAC interception (milestones 2-4).
+- Windows service end-to-end tests, MSI packaging, code signing, release
+  automation, and localized UI strings.
+
+## Build and test
+
+Requires the .NET 10 SDK.
+
+```bash
+dotnet build Sudolet.sln -c Release
+dotnet test Sudolet.sln -c Release
 ```
-Requires the .NET 10 SDK. `EnableWindowsTargeting` is set so Windows-targeted
-projects also compile on a non-Windows build agent; runtime tests must run on
-Windows.
+
+`EnableWindowsTargeting` is set so Windows-targeted projects also build on Linux
+CI; the runtime tests in this milestone run on any platform, while Windows
+integration tests must run on a Windows host.
 
 ## Projects
-- `Service/` – Windows service, named-pipe server, expiry/session handling.
-- `UserRequestApp/` – WinForms local UI / tray experience.
-- `ProcessCommunication/` – local admin group operations and named-pipe client/server.
-- `Settings/`, `Logging/`, `UserList/`, `LsaLogonSessions/`, `Enumerations/` – shared libraries.
-- `Setup/` – WiX v6 installer (not yet rebuilt for the .NET 10 payloads).
+
+| Project | Purpose |
+| --- | --- |
+| `Service/` | Windows service: named-pipe server, expiry timer, session handling, process logging. |
+| `Sudolet.UI/` | WPF UI (`SudoletUI.exe`): status card, grant/remove actions, reason dialog, credential prompt. |
+| `Sudolet.UI.Core/` | Platform-neutral view-model, strings, and adapter interfaces. |
+| `Sudolet.UI.Core.Tests/` | xUnit tests for the UI view-model. |
+| `ProcessCommunication/` | Named-pipe server/client, admin-group manipulator, local Administrators group operations. |
+| `Settings/` | Registry-backed policy/preference settings and `UserIdentitySnapshot`. |
+| `UserList/` | Encrypted list of temporarily elevated users and expiration times. |
+| `LsaLogonSessions/` | Session enumeration and token/SID helpers. |
+| `Logging/` | Event Log and syslog logging. |
+| `Enumerations/` | Shared enums. |
+| `packaging/GroupPolicy/` | ADMX/ADML policy templates (service name and registry paths updated to Sudolet). |
+
+## Configuration
+
+Settings live under `HKLM\SOFTWARE\Sudolet` (preferences) and
+`HKLM\SOFTWARE\Policies\Sudolet` (policy). Policy values take precedence. The
+service event source is `Sudolet`; the pipe name is `Sudolet.AdminGroup`.
+Existing Make Me Admin policy keys are not migrated automatically.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for the threat model, security properties, and
+reporting instructions, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
+IPC and privilege-boundary design.
 
 ## Licensing
 
-GPLv3 (see `LICENSE`). Sudolet is an independent fork, not affiliated with or
-endorsed by Sinclair Community College or the Make Me Admin maintainers. See
-`NOTICE` for upstream attribution and changes.
+GPLv3 (see `LICENSE`). See `NOTICE` for upstream attribution and a summary of
+changes.

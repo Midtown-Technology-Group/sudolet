@@ -84,9 +84,14 @@ namespace Sudolet
         /// The address from which the remote administrator rights request came.
         /// </param>
         public User(WindowsIdentity userIdentity, DateTime? expirationDateTime, string remoteHostAddress)
+            : this(userIdentity.User, userIdentity.Name, expirationDateTime, remoteHostAddress)
         {
-            this.userSecurityIdentifier = userIdentity.User;
-            this.userName = userIdentity.Name;
+        }
+
+        public User(SecurityIdentifier userSecurityIdentifier, string userName, DateTime? expirationDateTime, string remoteHostAddress)
+        {
+            this.userSecurityIdentifier = userSecurityIdentifier;
+            this.userName = userName;
             this.expirationDateTime = expirationDateTime;
             this.remoteHostAddress = remoteHostAddress;
             this.renewalsUsed = 0;

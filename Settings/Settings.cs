@@ -826,7 +826,17 @@ namespace Sudolet
             return UserIsAuthorized(userIdentity, Settings.LocalAllowedEntities, Settings.LocalDeniedEntities);
         }
 
+        public static bool UserIsAuthorizedLocally(UserIdentitySnapshot userIdentity)
+        {
+            return UserIsAuthorized(userIdentity, Settings.LocalAllowedEntities, Settings.LocalDeniedEntities);
+        }
+
         public static bool UserIsAuthorizedRemotely(WindowsIdentity userIdentity)
+        {
+            return UserIsAuthorized(userIdentity, Settings.RemoteAllowedEntities, Settings.RemoteDeniedEntities);
+        }
+
+        public static bool UserIsAuthorizedRemotely(UserIdentitySnapshot userIdentity)
         {
             return UserIsAuthorized(userIdentity, Settings.RemoteAllowedEntities, Settings.RemoteDeniedEntities);
         }
@@ -908,6 +918,63 @@ namespace Sudolet
         /// Returns true if the given target identity is present in the array of SIDs/Identities.
         /// If the array is null or empty, false is returned.
         /// </returns>
+        private static bool UserIsAuthorized(UserIdentitySnapshot userIdentity, string[] allowedSidsList, string[] deniedSidsList)
+        {
+            if (userIdentity == null)
+            {
+                return false;
+            }
+
+            if (((deniedSidsList != null) && (deniedSidsList.Length > 0)) && AccountListContainsIdentity(deniedSidsList, userIdentity))
+            {
+                return false;
+            }
+
+            if (allowedSidsList == null)
+            {
+                return true;
+            }
+
+            if (allowedSidsList.Length == 0)
+            {
+                return false;
+            }
+
+            return AccountListContainsIdentity(allowedSidsList, userIdentity);
+        }
+
+        private static bool AccountListContainsIdentity(string[] accountList, UserIdentitySnapshot userIdentity)
+        {
+            if ((accountList == null) || (accountList.Length == 0) || (userIdentity == null))
+            {
+                return false;
+            }
+
+            foreach (string account in accountList)
+            {
+                SecurityIdentifier sid = GetSIDFromAccountName(account);
+                if (sid == null)
+                {
+                    continue;
+                }
+
+                if (userIdentity.UserSid.Equals(sid))
+                {
+                    return true;
+                }
+
+                foreach (SecurityIdentifier groupSid in userIdentity.GroupSids)
+                {
+                    if (groupSid.Equals(sid))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
         private static bool AccountListContainsIdentity(string[] accountList, WindowsIdentity userIdentity)
         {
             //return AccountListContainsIdentity(accountList, userIdentity.User, userIdentity.Groups);

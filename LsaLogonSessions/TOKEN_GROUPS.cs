@@ -1,4 +1,4 @@
-﻿// 
+// 
 // Copyright © 2010-2025, Sinclair Community College
 // Licensed under the GNU General Public License, version 3.
 // See the LICENSE file in the project root for full license information.  
@@ -20,11 +20,14 @@
 
 namespace LsaLogonSessions
 {
+    using System;
     using System.Runtime.InteropServices;
 
     /// <summary>
     /// Contains information about the group security identifiers (SIDs) in an access token.
     /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+#pragma warning disable CS0649 // Fields are populated by the Windows marshaller.
     internal struct TOKEN_GROUPS
     {
         /// <summary>
@@ -35,7 +38,7 @@ namespace LsaLogonSessions
         /// <summary>
         /// An array of SID_AND_ATTRIBUTES structures that contain a set of SIDs and corresponding attributes.
         /// </summary>
-        [MarshalAs(UnmanagedType.ByValArray)]
-        public SID_AND_ATTRIBUTES[] Groups;
+        public IntPtr Groups;
     }
+#pragma warning restore CS0649
 }

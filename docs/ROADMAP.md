@@ -1,13 +1,21 @@
 # Sudolet roadmap
 
-## Milestone 1 (done on this branch)
+## Milestone 1 (implemented; Windows runtime validation pending)
 - Fork and rebrand Make Me Admin 2.5.0 as Sudolet (GPLv3; see NOTICE).
 - Port active projects to .NET 10 (`net10.0-windows`, SDK-style projects).
 - Replace WCF localhost IPC with a named-pipe JSON server (interactive local logons only,
   caller impersonation/authorization); drop remote TCP/UI feature and stale backup projects.
+- Harden IPC: explicit pipe ACL, `FirstPipeInstance`, bounded reads/timeouts, client-side
+  server verification, immutable identity snapshot with revert-before-dispatch.
+- Replace WinForms UI with WPF + MVVM (`Sudolet.UI` + platform-neutral `Sudolet.UI.Core`),
+  light/dark theme support, and xUnit view-model tests.
+- Replace `SyslogNet.Client` with an internal dependency-free transport; pin CI build/test,
+  CodeQL, dependency review, and Dependabot.
+- Remaining for M1 completion: Windows VM end-to-end test, WiX v6 MSI rebuild, code signing,
+  and release workflow.
 
 ## Milestone 2: shell launcher MVP
-- Accept `--run <path> [args]` in the WinForms UI and a registered shell verb for
+- Accept `--run <path> [args]` in `Sudolet.UI` and register a shell verb for
   `.exe`, `.msi`, `.bat`, `.cmd`.
 - Prompt for reason, grant temporary local-admin group membership, launch the selected target.
 - Initial launch uses normal `runas` UAC prompt; log target path/hash/publisher/command line.
