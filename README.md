@@ -40,12 +40,18 @@ Implemented:
 - Storage ACL hardening and atomic backup writes for `%ProgramData%\Sudolet`,
   expiry timestamps in UTC, non-overlapping expiry timer, startup reconciliation,
   pipe-start retry, and shutdown cleanup.
+- Shell launcher MVP (Milestone 2 start): `SudoletUI.exe --run <path> [args...]`
+  parses `.exe`, `.msi`, `.bat`, and `.cmd` targets, prompts for a reason, grants
+  temporary admin rights, and launches through `ShellExecute`/`msiexec`/`cmd` with
+  the `runas` verb. Launcher policy, service-side target audit, and shell-verb
+  registration remain.
 - US English UI strings; upstream da/de/fr resource files are not yet ported to
   the new WPF UI.
 - Dependency-free syslog transport replacing `SyslogNet.Client`.
 
 Not implemented yet:
-- Shell launcher and UAC interception (milestones 2-4).
+- Shell-verb registration, service-side target audit/policy, and UAC interception
+  (rest of milestones 2-4).
 - Windows service end-to-end tests, MSI packaging, code signing, release
   automation, and localized UI strings.
 
@@ -68,7 +74,9 @@ integration tests must run on a Windows host.
 | --- | --- |
 | `Service/` | Windows service: named-pipe server, expiry timer, session handling, process logging. |
 | `Sudolet.UI/` | WPF UI (`SudoletUI.exe`): status card, grant/remove actions, reason dialog, credential prompt. |
-| `Sudolet.UI.Core/` | Platform-neutral view-model, strings, and adapter interfaces. |
+| `Sudolet.UI.Core/` | Platform-neutral view-model, command-line parser, launcher abstraction, strings, and adapter interfaces. |
+| `Sudolet.Targeting/` | Target path validation, SHA-256 hashing, and launch command construction. |
+| `Sudolet.Targeting.Tests/` | xUnit tests for target validation and launch command construction. |
 | `Sudolet.UI.Core.Tests/` | xUnit tests for the UI view-model. |
 | `Sudolet.IntegrationTests/` | Windows-only integration tests (pipe ACL/owner, token gating, grant/remove/double-grant, storage ACL/atomic save), run on GitHub Actions. |
 | `ProcessCommunication/` | Named-pipe server/client, admin-group manipulator, local Administrators group operations. |

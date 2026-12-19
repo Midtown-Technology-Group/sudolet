@@ -35,6 +35,7 @@ namespace Sudolet.UI
 
             this.viewModel.AdministratorGranted += this.AdministratorGranted;
             this.viewModel.AdministratorRemoved += this.AdministratorRemoved;
+            this.viewModel.TargetLaunched += this.TargetLaunched;
 
             this.refreshTimer = new DispatcherTimer
             {
@@ -55,6 +56,15 @@ namespace Sudolet.UI
         {
             await this.viewModel.InitializeAsync().ConfigureAwait(true);
             this.refreshTimer.Start();
+            if (this.viewModel.HasPendingLaunch && this.viewModel.GrantCommand.CanExecute(null))
+            {
+                await this.viewModel.GrantCommand.ExecuteAsync(null).ConfigureAwait(true);
+            }
+        }
+
+        private void TargetLaunched(object? sender, EventArgs e)
+        {
+            this.Close();
         }
 
         private async void RefreshTimerTick(object? sender, EventArgs e)
@@ -92,6 +102,7 @@ namespace Sudolet.UI
             this.refreshTimer.Tick -= this.RefreshTimerTick;
             this.viewModel.AdministratorGranted -= this.AdministratorGranted;
             this.viewModel.AdministratorRemoved -= this.AdministratorRemoved;
+            this.viewModel.TargetLaunched -= this.TargetLaunched;
             this.trayIcon.Visible = false;
             this.trayIcon.Dispose();
             this.trayMenu.Dispose();

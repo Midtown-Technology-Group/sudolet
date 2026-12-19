@@ -6,6 +6,7 @@ namespace Sudolet.UI.Core.Tests
     using System.Threading;
     using System.Threading.Tasks;
     using Sudolet;
+    using Sudolet.Targeting;
     using Sudolet.UI.Core;
     using Xunit;
 
@@ -243,9 +244,102 @@ namespace Sudolet.UI.Core.Tests
             Assert.Equal(UiStrings.ReasonRequired, vm.ErrorMessage);
         }
 
-        private static ElevationViewModel Create(FakeClient client, FakeSettings settings, FakePrompts? prompts = null)
+        [Fact]
+        public async Task Grant_with_pending_launch_launches_after_grant()
         {
-            return new ElevationViewModel(client, settings, prompts ?? new FakePrompts());
+            FakeClient client = new FakeClient { Authorized = true, InList = false };
+            FakeLauncher launcher = new FakeLauncher();
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", new[] { "/quiet" });
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+            int launched = 0;
+            vm.TargetLaunched += (sender, args) => launched++;
+
+            Assert.Equal(UiStrings.LaunchButton, vm.GrantButtonText);
+            Assert.True(vm.HasTarget);
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(1, launcher.Calls);
+            Assert.Equal(1, launched);
+            Assert.True(vm.IsAdministrator);
+        }
+
+        [Fact]
+        public async Task Already_admin_launch_runs_without_claiming_tracked_rights()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false, AddStatus = ElevationStatus.AlreadyAdmin };
+            FakeLauncher launcher = new FakeLauncher();
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+            int launched = 0;
+            vm.TargetLaunched += (sender, args) => launched++;
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(1, launcher.Calls);
+            Assert.Equal(1, launched);
+            Assert.False(vm.IsAdministrator);
+        }
+
+        [Theory]
+        [InlineData(ElevationStatus.Denied)]
+        [InlineData(ElevationStatus.Failed)]
+        [InlineData(ElevationStatus.ReasonRequired)]
+        public async Task Failed_or_denied_grant_never_launches_target(ElevationStatus status)
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false, AddStatus = status };
+            FakeLauncher launcher = new FakeLauncher();
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(0, launcher.Calls);
+        }
+
+        [Fact]
+        public async Task Cancelled_launch_keeps_grant_and_shows_message()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false };
+            FakeLauncher launcher = new FakeLauncher { Result = LaunchResult.Cancelled };
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+            int launched = 0;
+            vm.TargetLaunched += (sender, args) => launched++;
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(1, launcher.Calls);
+            Assert.Equal(0, launched);
+            Assert.True(vm.IsAdministrator);
+            Assert.Equal(UiStrings.LaunchCancelled, vm.ErrorMessage);
+        }
+
+        [Fact]
+        public async Task Failed_launch_shows_error()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false };
+            FakeLauncher launcher = new FakeLauncher { Result = LaunchResult.Failed };
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(UiStrings.LaunchFailed, vm.ErrorMessage);
+        }
+
+        private static ElevationViewModel Create(
+            FakeClient client,
+            FakeSettings settings,
+            FakePrompts? prompts = null,
+            ILauncher? launcher = null,
+            LaunchRequest? pendingLaunch = null)
+        {
+            return new ElevationViewModel(client, settings, prompts ?? new FakePrompts(), launcher, pendingLaunch);
         }
 
         private sealed class FakeClient : IElevationClient
@@ -302,6 +396,19 @@ namespace Sudolet.UI.Core.Tests
                 }
 
                 return Task.FromResult(this.RemoveResult);
+            }
+        }
+
+        private sealed class FakeLauncher : ILauncher
+        {
+            public int Calls { get; private set; }
+
+            public LaunchResult Result { get; set; } = LaunchResult.Launched;
+
+            public Task<LaunchResult> LaunchAsync(LaunchRequest request, CancellationToken cancellationToken = default)
+            {
+                this.Calls++;
+                return Task.FromResult(this.Result);
             }
         }
 

@@ -8,12 +8,15 @@ namespace Sudolet.UI.Core
     using CommunityToolkit.Mvvm.ComponentModel;
     using CommunityToolkit.Mvvm.Input;
     using Sudolet;
+    using Sudolet.Targeting;
 
     public sealed partial class ElevationViewModel : ObservableObject
     {
         private readonly IElevationClient client;
         private readonly IElevationSettings settings;
         private readonly IElevationPrompts prompts;
+        private readonly ILauncher? launcher;
+        private readonly LaunchRequest? pendingLaunch;
 
         [ObservableProperty]
         [NotifyCanExecuteChangedFor(nameof(GrantCommand))]
@@ -42,18 +45,37 @@ namespace Sudolet.UI.Core
         [ObservableProperty]
         private bool hasError;
 
-        public ElevationViewModel(IElevationClient client, IElevationSettings settings, IElevationPrompts prompts)
+        public ElevationViewModel(
+            IElevationClient client,
+            IElevationSettings settings,
+            IElevationPrompts prompts,
+            ILauncher? launcher = null,
+            LaunchRequest? pendingLaunch = null)
         {
             this.client = client ?? throw new ArgumentNullException(nameof(client));
             this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
             this.prompts = prompts ?? throw new ArgumentNullException(nameof(prompts));
+            this.launcher = launcher;
+            this.pendingLaunch = pendingLaunch;
         }
 
         public event EventHandler? AdministratorGranted;
 
         public event EventHandler? AdministratorRemoved;
 
-        public bool CanGrant => this.IsAuthorized && !this.IsAdministrator && !this.IsBusy;
+        public event EventHandler? TargetLaunched;
+
+        public bool HasPendingLaunch => this.pendingLaunch != null;
+
+        public bool HasTarget => this.pendingLaunch != null;
+
+        public string TargetNotice => this.pendingLaunch == null
+            ? string.Empty
+            : UiStrings.TargetLabel + this.pendingLaunch.TargetPath;
+
+        public string GrantButtonText => this.pendingLaunch == null ? UiStrings.GrantButton : UiStrings.LaunchButton;
+
+        public bool CanGrant => this.IsAuthorized && !this.IsBusy && (!this.IsAdministrator || this.pendingLaunch != null);
 
         public bool CanRemove => this.IsAdministrator && !this.IsBusy;
 
@@ -149,7 +171,17 @@ namespace Sudolet.UI.Core
 
                 if (status == ElevationStatus.AlreadyAdmin)
                 {
-                    this.ShowError(UiStrings.AlreadyAdmin);
+                    if (this.pendingLaunch == null)
+                    {
+                        this.ShowError(UiStrings.AlreadyAdmin);
+                        return;
+                    }
+
+                    if (await this.TryLaunchAsync(cancellationToken))
+                    {
+                        this.TargetLaunched?.Invoke(this, EventArgs.Empty);
+                    }
+
                     return;
                 }
 
@@ -162,14 +194,23 @@ namespace Sudolet.UI.Core
                 bool inList = await this.client.UserIsInListAsync(cancellationToken);
                 this.IsAdministrator = inList;
                 this.UpdateDisplayText();
-                if (inList)
-                {
-                    this.AdministratorGranted?.Invoke(this, EventArgs.Empty);
-                }
-                else
+                if (!inList)
                 {
                     this.ShowError(UiStrings.GrantFailed);
+                    return;
                 }
+
+                if (this.pendingLaunch != null)
+                {
+                    if (await this.TryLaunchAsync(cancellationToken))
+                    {
+                        this.TargetLaunched?.Invoke(this, EventArgs.Empty);
+                    }
+
+                    return;
+                }
+
+                this.AdministratorGranted?.Invoke(this, EventArgs.Empty);
             }
             catch (Exception exception) when (IsServiceUnavailable(exception))
             {
@@ -216,6 +257,24 @@ namespace Sudolet.UI.Core
             {
                 this.IsBusy = false;
             }
+        }
+
+        private async Task<bool> TryLaunchAsync(CancellationToken cancellationToken)
+        {
+            if (this.pendingLaunch == null || this.launcher == null)
+            {
+                this.ShowError(UiStrings.LaunchFailed);
+                return false;
+            }
+
+            LaunchResult result = await this.launcher.LaunchAsync(this.pendingLaunch, cancellationToken);
+            if (result == LaunchResult.Launched)
+            {
+                return true;
+            }
+
+            this.ShowError(result == LaunchResult.Cancelled ? UiStrings.LaunchCancelled : UiStrings.LaunchFailed);
+            return false;
         }
 
         private async Task<string?> PromptForReasonIfNeededAsync(CancellationToken cancellationToken)

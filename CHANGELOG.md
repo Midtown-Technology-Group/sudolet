@@ -13,7 +13,20 @@
 - Added GitHub Actions CI (Linux and Windows build/test), CodeQL, dependency review,
   and Dependabot configuration.
 
+### Added
+- Shell launcher MVP: `SudoletUI.exe --run <path> [args...]` validates supported
+  local targets, prompts/grant through the service, and launches with `runas`;
+  target path validation/hashing and launch command construction live in
+  `Sudolet.Targeting` with cross-platform unit tests.
+- Windows integration tests in `Sudolet.IntegrationTests` (pipe access/token
+  rejection, owner verification, grant/remove/double-grant, storage ACL/atomic
+  save/backup recovery) and a `windows-2025` GitHub Actions job.
+
 ### Security
+- Service-side reason policy validation, immediate rollback on failed add,
+  deny-only token group capture, restricted-token rejection, fail-closed deny
+  list, protected ProgramData storage ACL, atomic save with backup recovery,
+  UTC expiration timestamps, non-overlapping expiry timer, and shutdown cleanup.
 - Named-pipe server uses an explicit ACL, `FirstPipeInstance`, pre-armed instances,
   bounded reads, two-second timeouts, source-generated JSON, and structured error codes.
 - Caller identity is snapshotted while impersonating and impersonation is reverted

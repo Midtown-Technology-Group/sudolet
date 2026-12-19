@@ -92,5 +92,7 @@ Client (`AdminGroupClient`):
   continues.
 - MSI packaging, service installation, Event Log source creation, code signing,
   and release automation are not yet rebuilt for Sudolet/.NET 10.
-- UAC interception and the shell launcher are roadmap items, not present in this
-  milestone.
+- Shell launcher MVP is limited to `--run` parsing/validation and `runas`
+  launch in the UI. Shell-verb registration, service-side target hashing/audit,
+  publisher checks, and policy enforcement are not yet implemented.
+- UAC interception (audit and enforcement modes) is not implemented.

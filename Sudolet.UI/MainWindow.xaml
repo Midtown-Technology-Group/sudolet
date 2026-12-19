@@ -44,6 +44,9 @@
           <TextBlock Text="{x:Static core:UiStrings.AppName}" FontSize="11" FontWeight="SemiBold"
                      Foreground="{DynamicResource AccentBrush}" />
         </Border>
+        <TextBlock Text="{Binding TargetNotice}" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8"
+                   Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"
+                   Visibility="{Binding HasTarget, Converter={StaticResource BoolToVisibility}}" />
         <TextBlock Text="{Binding StatusTitle}" FontSize="20" FontWeight="SemiBold"
                    Foreground="{DynamicResource PrimaryTextBrush}" TextWrapping="Wrap" />
         <TextBlock Text="{Binding StatusDetail}" FontSize="14" LineHeight="20" Margin="0,9,0,0"
@@ -62,7 +65,7 @@
     </Border>
 
     <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,20,0,0">
-      <Button Content="{x:Static core:UiStrings.GrantButton}" Command="{Binding GrantCommand}"
+      <Button Content="{Binding GrantButtonText}" Command="{Binding GrantCommand}"
               Style="{StaticResource PrimaryButtonStyle}" MinWidth="205" />
       <Button Content="{x:Static core:UiStrings.RemoveButton}" Command="{Binding RemoveCommand}"
               Style="{StaticResource SecondaryButtonStyle}" MinWidth="205" Margin="12,0,0,0" />

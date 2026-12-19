@@ -12,6 +12,7 @@ namespace Sudolet.UI.Core
         public const string AdministratorTitle = "Administrator access active";
         public const string AdministratorDetail = "You can now run administrator tasks. Access ends automatically when the timer expires or when you sign out.";
         public const string GrantButton = "Grant administrator rights";
+        public const string LaunchButton = "Launch as administrator";
         public const string RemoveButton = "Remove administrator rights";
         public const string FooterNote = "Elevation requests are logged. Access is time-limited.";
         public const string Granting = "Granting administrator rights...";
@@ -35,5 +36,8 @@ namespace Sudolet.UI.Core
         public const string TrayRemovedMessage = "Administrator rights were removed.";
         public const string TrayOpen = "Open Sudolet";
         public const string TrayExit = "Exit";
+        public const string TargetLabel = "Target: ";
+        public const string LaunchCancelled = "Launch was cancelled.";
+        public const string LaunchFailed = "Unable to launch the selected target.";
     }
 }

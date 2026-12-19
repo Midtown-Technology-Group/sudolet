@@ -14,12 +14,21 @@
 - Remaining for M1 completion: Windows VM end-to-end test, WiX v6 MSI rebuild, code signing,
   and release workflow.
 
-## Milestone 2: shell launcher MVP
-- Accept `--run <path> [args]` in `Sudolet.UI` and register a shell verb for
-  `.exe`, `.msi`, `.bat`, `.cmd`.
-- Prompt for reason, grant temporary local-admin group membership, launch the selected target.
-- Initial launch uses normal `runas` UAC prompt; log target path/hash/publisher/command line.
-- Add an allow/deny policy layer keyed by publisher certificate, path, and SHA-256.
+## Milestone 2: shell launcher MVP (in progress)
+- Done: `SudoletUI.exe --run <path> [args...]` parser and launch-after-grant flow
+  for `.exe`, `.msi`, `.bat`, `.cmd`; `ILauncher` abstraction, command-line tests,
+  and `runas` launch via `ShellExecute`/`msiexec`/`cmd`. Target path validator and
+  SHA-256 helper exist in `Sudolet.Targeting`.
+- Remaining: register shell verbs for the four file types; move target hashing and
+  audit logging into the service (under client impersonation for file access);
+  add publisher certificate inspection; add audit-only allow/deny policy keyed by
+  publisher, path, and SHA-256. Real enforcement needs Milestone 4 token
+  elevation rather than group membership.
+- Note: adding the user to Administrators does not change the current logon
+  token. The `runas` prompt is a credential prompt where the user may need to
+  type their own password; passwordless Windows Hello/SSO users cannot complete
+  it, and `ConsentPromptBehaviorUser=0` blocks it. A service-created elevated
+  token is the longer-term fix.
 
 ## Milestone 3: UAC interception (audit mode first)
 - Service-side watcher for UAC/consent attempts; record target metadata to Event Log/ETW/WEF

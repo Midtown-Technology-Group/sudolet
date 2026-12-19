@@ -55,5 +55,39 @@ namespace Sudolet.IntegrationTests
                 }
             }
         }
+
+        [WindowsIntegrationFact]
+        public void Corrupt_main_list_recovers_from_backup()
+        {
+            EncryptedSettings.EnsureSecureStorage();
+            SecurityIdentifier synthetic = new SecurityIdentifier("S-1-5-21-1-2-3-9002");
+            try
+            {
+                EncryptedSettings settings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                settings.RemoveUser(synthetic);
+                settings.AddUser(synthetic, "TEST\\Synthetic", DateTime.UtcNow.AddMinutes(5), null);
+                settings.AddUser(synthetic, "TEST\\Synthetic", DateTime.UtcNow.AddMinutes(10), null);
+                Assert.True(File.Exists(EncryptedSettings.SettingsFilePath + ".bak"));
+
+                File.WriteAllBytes(EncryptedSettings.SettingsFilePath, new byte[] { 1, 2, 3, 4 });
+                EncryptedSettings recovered = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                Assert.True(recovered.ContainsSID(synthetic));
+                recovered.RemoveUser(synthetic);
+            }
+            finally
+            {
+                string backup = EncryptedSettings.SettingsFilePath + ".bak";
+                if (File.Exists(backup))
+                {
+                    File.Delete(backup);
+                }
+
+                if (File.Exists(EncryptedSettings.SettingsFilePath))
+                {
+                    EncryptedSettings cleanup = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                    cleanup.RemoveUser(synthetic);
+                }
+            }
+        }
     }
 }

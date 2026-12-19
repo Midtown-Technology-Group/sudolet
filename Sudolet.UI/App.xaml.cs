@@ -11,6 +11,14 @@ namespace Sudolet.UI
         {
             base.OnStartup(e);
 
+            CommandLineParseResult parseResult = CommandLineParser.Parse(e.Args);
+            if (!parseResult.Succeeded)
+            {
+                MessageBox.Show(parseResult.Error ?? "Invalid command line.", UiStrings.AppName, MessageBoxButton.OK, MessageBoxImage.Warning);
+                this.Shutdown(1);
+                return;
+            }
+
             bool dark = IsSystemDarkMode();
             this.Resources.MergedDictionaries.Add(new ResourceDictionary
             {
@@ -19,7 +27,12 @@ namespace Sudolet.UI
 
             ElevationSettingsAdapter settings = new ElevationSettingsAdapter();
             ElevationPromptsAdapter prompts = new ElevationPromptsAdapter(() => this.MainWindow);
-            ElevationViewModel viewModel = new ElevationViewModel(new AdminGroupClientAdapter(), settings, prompts);
+            ElevationViewModel viewModel = new ElevationViewModel(
+                new AdminGroupClientAdapter(),
+                settings,
+                prompts,
+                parseResult.IsLaunchRequested ? new ShellLauncher() : null,
+                parseResult.Request);
             MainWindow window = new MainWindow(viewModel);
             this.MainWindow = window;
             window.Show();
