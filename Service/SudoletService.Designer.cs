@@ -1,6 +1,6 @@
-namespace KeyWindow
+namespace Sudolet
 {
-    partial class KeyWindowService
+    partial class SudoletService
     {
         /// <summary> 
         /// Required designer variable.
@@ -29,10 +29,10 @@ namespace KeyWindow
         private void InitializeComponent()
         {
             // 
-            // KeyWindowService
+            // SudoletService
             // 
             this.CanHandleSessionChangeEvent = true;
-            this.ServiceName = "KeyWindow";
+            this.ServiceName = "Sudolet";
 
         }
 

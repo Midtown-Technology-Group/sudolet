@@ -1,10 +1,10 @@
 //
-// Copyright 2026, KeyWindow contributors.
+// Copyright 2026, Sudolet contributors.
 // Based on Make Me Admin, Copyright 2010-2025 Sinclair Community College.
 // Licensed under the GNU General Public License, version 3.
 //
 
-namespace KeyWindow
+namespace Sudolet
 {
     using System;
     using System.Collections.Generic;
@@ -37,7 +37,7 @@ namespace KeyWindow
     /// </summary>
     public sealed class AdminGroupPipeServer : IDisposable
     {
-        public const string PipeName = "KeyWindow.AdminGroup";
+        public const string PipeName = "Sudolet.AdminGroup";
         private const int MaxInstances = 16;
         private const int BufferSize = 65536;
 
@@ -342,16 +342,16 @@ namespace KeyWindow
                     string line = reader.ReadLine();
                     if (string.IsNullOrWhiteSpace(line))
                     {
-                        throw new IOException("Empty response from KeyWindow service.");
+                        throw new IOException("Empty response from Sudolet service.");
                     }
                     PipeResponse response = JsonSerializer.Deserialize<PipeResponse>(line, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                     if (response == null)
                     {
-                        throw new IOException("Invalid response from KeyWindow service.");
+                        throw new IOException("Invalid response from Sudolet service.");
                     }
                     if (!response.Ok)
                     {
-                        throw new InvalidOperationException(response.Error ?? "KeyWindow service rejected the request.");
+                        throw new InvalidOperationException(response.Error ?? "Sudolet service rejected the request.");
                     }
                     return response.Result;
                 }

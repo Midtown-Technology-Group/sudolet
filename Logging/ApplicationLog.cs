@@ -18,7 +18,7 @@
 // along with Make Me Admin. If not, see <http://www.gnu.org/licenses/>.
 //
 
-namespace KeyWindow
+namespace Sudolet
 {
     using System.Threading.Tasks;
 
@@ -30,7 +30,7 @@ namespace KeyWindow
         /// <summary>
         /// The source name to use when writing events to the Event Log.
         /// </summary>
-        private const string SourceName = "KeyWindow";
+        private const string SourceName = "Sudolet";
 
         /// <summary>
         /// An EventLog object for interacting with this service's event log.

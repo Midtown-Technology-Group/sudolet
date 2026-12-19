@@ -1,7 +1,7 @@
-# KeyWindow roadmap
+# Sudolet roadmap
 
 ## Milestone 1 (done on this branch)
-- Fork and rebrand Make Me Admin 2.5.0 as KeyWindow (GPLv3; see NOTICE).
+- Fork and rebrand Make Me Admin 2.5.0 as Sudolet (GPLv3; see NOTICE).
 - Port active projects to .NET 10 (`net10.0-windows`, SDK-style projects).
 - Replace WCF localhost IPC with a named-pipe JSON server (interactive local logons only,
   caller impersonation/authorization); drop remote TCP/UI feature and stale backup projects.
@@ -20,7 +20,7 @@
 - Ship audit-only mode; rules default to audit until a pilot proves attribution.
 
 ## Milestone 4: UAC interception (enforcement)
-- Hold/dismiss native UAC prompt; show KeyWindow reason/approval dialog in the user session.
+- Hold/dismiss native UAC prompt; show Sudolet reason/approval dialog in the user session.
 - Evaluate policy/approval, complete elevation (service-launched elevated process or generated
   one-time credential), clean up membership/credential, and enforce timeout/logoff.
 - Log decision, target identity, reason, elevation method, process lifetime; forward to WEF/SIEM.

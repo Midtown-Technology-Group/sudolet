@@ -121,7 +121,7 @@
     <value>Ready.</value>
   </data>
   <data name="ApplicationName" xml:space="preserve">
-    <value>KeyWindow</value>
+    <value>Sudolet</value>
   </data>
   <data name="CheckingAdminStatus" xml:space="preserve">
     <value>Checking administrator status...</value>
@@ -175,7 +175,7 @@ A reason is required in order to obtain administrator rights, but your administr
     <value>You already have administrator rights.</value>
   </data>
   <data name="UIMessageEnsureServiceRunning" xml:space="preserve">
-    <value>Please make sure the KeyWindow service is running.</value>
+    <value>Please make sure the Sudolet service is running.</value>
   </data>
   <data name="UIMessageErrorWhileAdding" xml:space="preserve">
     <value>An error occurred while adding you to the Administrators group.</value>

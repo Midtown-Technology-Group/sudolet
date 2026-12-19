@@ -1,4 +1,4 @@
-namespace KeyWindow
+namespace Sudolet
 {
     using System;
     using System.Security.Cryptography;
@@ -83,7 +83,7 @@ namespace KeyWindow
             get
             {
                 const string EncryptedSettingsFile = "users.xml";
-                string filePath = System.IO.Path.Combine(System.Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "KeyWindow");
+                string filePath = System.IO.Path.Combine(System.Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Sudolet");
                 filePath = System.IO.Path.Combine(filePath, EncryptedSettingsFile);
                 return filePath;
             }
@@ -94,7 +94,7 @@ namespace KeyWindow
             get
             {
                 const string EncryptedSettingsFile = "users.xml";
-                string filePath = System.IO.Path.Combine(System.Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KeyWindow");
+                string filePath = System.IO.Path.Combine(System.Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Sudolet");
                 filePath = System.IO.Path.Combine(filePath, EncryptedSettingsFile);
                 return filePath;
             }

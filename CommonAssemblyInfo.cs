@@ -26,9 +26,9 @@ using System.Runtime.InteropServices;
 // set of attributes. Change these attribute values to modify the information
 // associated with an assembly.
 [assembly: AssemblyConfiguration("")]
-[assembly: AssemblyCompany("KeyWindow")]
-[assembly: AssemblyProduct("KeyWindow")]
-[assembly: AssemblyCopyright("Copyright © 2010-2026, Sinclair Community College and KeyWindow contributors")]
+[assembly: AssemblyCompany("Sudolet")]
+[assembly: AssemblyProduct("Sudolet")]
+[assembly: AssemblyCopyright("Copyright © 2010-2026, Sinclair Community College and Sudolet contributors")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyCulture("")]
 

@@ -2,7 +2,7 @@
 	<Fragment>
 		<Component Id="ApplicationFiles" Guid="9D432F10-34F3-4C55-9C15-FD11961AAE84">
 			<File Id="ElevationUserInterfaceExe" Name="$(var.LocalUI.TargetFileName)" Source="$(var.LocalUI.TargetPath)" KeyPath="yes" />
-			<Shortcut Id="LocalUserInferfaceShortcut" Directory="ProgramMenuFolder" Name="KeyWindow" Description="KeyWindow Local User Interface" Advertise="true" WorkingDirectory="INSTALLFOLDER" Icon="SecurityLock.ico" IconIndex="0" />
+			<Shortcut Id="LocalUserInferfaceShortcut" Directory="ProgramMenuFolder" Name="Sudolet" Description="Sudolet Local User Interface" Advertise="true" WorkingDirectory="INSTALLFOLDER" Icon="SecurityLock.ico" IconIndex="0" />
 
 			<File Id="EnumerationsDll" Name="$(var.Enumerations.TargetFileName)" Source="$(var.Enumerations.TargetPath)" KeyPath="no" />
 			<File Id="MruLibrary" Name="MruList.dll" Source="$(var.RemoteUI.TargetDir)\MruList.dll" KeyPath="no" />
@@ -11,10 +11,10 @@
 			<File Id="UserListDllConfig" Name="$(var.UserList.TargetFileName).config" Source="$(var.UserList.TargetPath).config" KeyPath="no" />
 			<File Id="LoggingDll" Name="$(var.Logging.TargetFileName)" Source="$(var.Logging.TargetPath)" KeyPath="no" />
 			<File Id="LoggingDllConfig" Name="$(var.Logging.TargetFileName).config" Source="$(var.Logging.TargetPath).config" KeyPath="no" />
-			<File Id="LoggingManifestDll" Name="$(var.Logging.TargetName).KeyWindow.etwManifest$(var.Logging.TargetExt)" Source="$(var.Logging.TargetDir)$(var.Logging.TargetName).KeyWindow.etwManifest$(var.Logging.TargetExt)" KeyPath="no" />
-			<File Id="LoggingManifest" Name="$(var.Logging.TargetName).KeyWindow.etwManifest.man" Source="$(var.Logging.TargetDir)$(var.Logging.TargetName).KeyWindow.etwManifest.man" KeyPath="no">
+			<File Id="LoggingManifestDll" Name="$(var.Logging.TargetName).Sudolet.etwManifest$(var.Logging.TargetExt)" Source="$(var.Logging.TargetDir)$(var.Logging.TargetName).Sudolet.etwManifest$(var.Logging.TargetExt)" KeyPath="no" />
+			<File Id="LoggingManifest" Name="$(var.Logging.TargetName).Sudolet.etwManifest.man" Source="$(var.Logging.TargetDir)$(var.Logging.TargetName).Sudolet.etwManifest.man" KeyPath="no">
 				<util:EventManifest MessageFile="[#LoggingManifestDll]" ResourceFile="[#LoggingManifestDll]"></util:EventManifest>
-				<!-- <util:EventManifest  MessageFile="[INSTALLFOLDER]Logging.KeyWindow.etwManifest.man" ResourceFile="[INSTALLFOLDER]Logging.KeyWindow.etwManifest.dll"></util:EventManifest> -->
+				<!-- <util:EventManifest  MessageFile="[INSTALLFOLDER]Logging.Sudolet.etwManifest.man" ResourceFile="[INSTALLFOLDER]Logging.Sudolet.etwManifest.dll"></util:EventManifest> -->
 			</File>
 			<File Id="SyslogNetClientDll" Source="$(var.Logging.TargetDir)\SyslogNet.Client.dll" KeyPath="no" />
 			<File Id="LsaLogonSessionDll" Name="$(var.LsaLogonSessions.TargetFileName)" Source="$(var.LsaLogonSessions.TargetPath)" KeyPath="no" />
@@ -31,7 +31,7 @@
 			<File Id="TraceReloggerLib.dll" Source="$(var.Logging.TargetDir)\TraceReloggerLib.dll" KeyPath="no" />
 
 			<?if $(var.Configuration) = Debug ?>
-			<RegistryValue Action="write" Id="AdminRightsTimeout" Key="Software\KeyWindow\KeyWindow" Root="HKLM" Value="2" Type="integer" Name="Admin Rights Timeout" />
+			<RegistryValue Action="write" Id="AdminRightsTimeout" Key="Software\Sudolet\Sudolet" Root="HKLM" Value="2" Type="integer" Name="Admin Rights Timeout" />
 			<?endif?>
 		</Component>
 
@@ -39,23 +39,23 @@
 			<File Id="RemoteElevationUserInterfaceExe" Name="$(var.RemoteUI.TargetFileName)" Source="$(var.RemoteUI.TargetPath)" KeyPath="yes" />
 		</Component>
 		<Component Id="RemoteElevationUIShortcut" Guid="A8D789B0-115A-468E-85E7-64EA31FE948E" Condition="INSTALLREMOTESHORTCUT = 1" >
-			<Shortcut Id="RemoteUserInterfaceShortcut" Directory="ProgramMenuFolder" Name="KeyWindow Remote" Target="[#RemoteElevationUserInterfaceExe]" Description="KeyWindow Remote User Interface" Advertise="false" WorkingDirectory="INSTALLFOLDER" Icon="SecurityLock.ico" IconIndex="0" />
-			<RegistryValue Root="HKCU" Key="Software\KeyWindow\KeyWindow" Name="RemoteUIShortcutInstalled" Type="integer" Value="1" KeyPath="yes" />
+			<Shortcut Id="RemoteUserInterfaceShortcut" Directory="ProgramMenuFolder" Name="Sudolet Remote" Target="[#RemoteElevationUserInterfaceExe]" Description="Sudolet Remote User Interface" Advertise="false" WorkingDirectory="INSTALLFOLDER" Icon="SecurityLock.ico" IconIndex="0" />
+			<RegistryValue Root="HKCU" Key="Software\Sudolet\Sudolet" Name="RemoteUIShortcutInstalled" Type="integer" Value="1" KeyPath="yes" />
 		</Component>
 
 		<Component Id="Service" Guid="DE98A440-7542-4394-9CAB-086B2906D29A">
 			<File Id="ServiceExe" Name="$(var.Service.TargetFileName)" Source="$(var.Service.TargetPath)" KeyPath="yes" />
 			<File Id="ServiceExeConfig" Name="$(var.Service.TargetFileName).config" Source="$(var.Service.TargetPath).config" KeyPath="no" />
 
-			<ServiceInstall DisplayName="[ProductName]" Name="KeyWindow" Start="auto" Type="shareProcess" Vital="yes" Description="!(loc.ServiceDescription)" EraseDescription="no" ErrorControl="normal">
+			<ServiceInstall DisplayName="[ProductName]" Name="Sudolet" Start="auto" Type="shareProcess" Vital="yes" Description="!(loc.ServiceDescription)" EraseDescription="no" ErrorControl="normal">
 
 				<util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="restart" ResetPeriodInDays="1" RestartServiceDelayInSeconds="60" />
 
 				<!-- Add a dependency on the Server service. -->
 				<ServiceDependency Group="no" Id="LanmanServer" />
 			</ServiceInstall>
-			<ServiceControl Id="KeyWindow" Name="KeyWindow" Remove="uninstall" Start="install" Stop="both" Wait="yes" />
-			<RemoveRegistryKey Action="removeOnUninstall" Id="AddedSIDsValue" Key="Software\KeyWindow\KeyWindow" Root="HKLM" />
+			<ServiceControl Id="Sudolet" Name="Sudolet" Remove="uninstall" Start="install" Stop="both" Wait="yes" />
+			<RemoveRegistryKey Action="removeOnUninstall" Id="AddedSIDsValue" Key="Software\Sudolet\Sudolet" Root="HKLM" />
 			<RemoveFolder Id="INSTALLFOLDER" On="uninstall" />
 		</Component>
 
@@ -84,13 +84,13 @@
 		</Component>
 
 		<Component Id="ADMXFiles" Guid="EDA86667-B67E-4156-BF25-C6005BA05DAB" KeyPath="yes" Directory="GroupPolicyFolder">
-			<File Id="KeyWindowBase.admx" Source="GroupPolicy\KeyWindowBase.admx" />
-			<File Id="KeyWindow.admx" Source="GroupPolicy\KeyWindow.admx" />
+			<File Id="SudoletBase.admx" Source="GroupPolicy\SudoletBase.admx" />
+			<File Id="Sudolet.admx" Source="GroupPolicy\Sudolet.admx" />
 		</Component>
 
 		<Component Id="ADMLFiles" Guid="1F2E6AE4-F602-418A-8318-9EFE665A5877" KeyPath="yes" Directory="GroupPolicyEnUSFolder">
-			<File Id="KeyWindowBase.adml" Source="GroupPolicy\en-US\KeyWindowBase.adml" />
-			<File Id="KeyWindow.adml" Source="GroupPolicy\en-US\KeyWindow.adml" />
+			<File Id="SudoletBase.adml" Source="GroupPolicy\en-US\SudoletBase.adml" />
+			<File Id="Sudolet.adml" Source="GroupPolicy\en-US\Sudolet.adml" />
 		</Component>
 
 

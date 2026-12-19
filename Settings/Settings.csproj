@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Library</OutputType>
-    <RootNamespace>KeyWindow</RootNamespace>
+    <RootNamespace>Sudolet</RootNamespace>
     <AssemblyName>Settings</AssemblyName>
   </PropertyGroup>
   <ItemGroup>

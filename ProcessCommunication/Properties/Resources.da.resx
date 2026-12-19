@@ -28,7 +28,7 @@
     <value>Lokal maskines kontekst er null.</value>
   </data>
   <data name="RemovalReasonServiceStopped" xml:space="preserve">
-    <value>KeyWindow servicen er stoppet</value>
+    <value>Sudolet servicen er stoppet</value>
   </data>
   <data name="RemovalReasonTimeout" xml:space="preserve">
     <value>Timeout udløbet</value>
@@ -43,7 +43,7 @@
     <value>Bruger har bedt om at blive fjernet</value>
   </data>
   <data name="RemovingUserFromList" xml:space="preserve">
-    <value>Fjerner brugeren fra KeyWindow's liste.</value>
+    <value>Fjerner brugeren fra Sudolet's liste.</value>
   </data>
   <data name="RemovingUserReturnedError" xml:space="preserve">
     <value>Fjernelse af bruger {0} ({1}) fra Administrator gruppen gav fejlkode {1}.</value>

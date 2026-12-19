@@ -18,14 +18,14 @@
 // along with Make Me Admin. If not, see <http://www.gnu.org/licenses/>.
 //
 
-namespace KeyWindow
+namespace Sudolet
 {
     /// <summary>
     /// This class allows syslog logging of application events.
     /// </summary>
     public class Syslog
     {
-        private const string AppName = "KeyWindow";
+        private const string AppName = "Sudolet";
 
         /// <summary>
         /// The name or IP address of the syslog server.

@@ -1,15 +1,15 @@
-KeyWindow is a fork of Make Me Admin.
+Sudolet is a fork of Make Me Admin.
 
 Upstream project: Make Me Admin (https://github.com/pseymour/MakeMeAdmin)
 Upstream copyright: Copyright © 2010-2025, Sinclair Community College
 Upstream license: GNU General Public License, version 3 (see LICENSE)
 
-KeyWindow modifications: Copyright © 2026, KeyWindow contributors.
+Sudolet modifications: Copyright © 2026, Sudolet contributors.
 This fork is not affiliated with or endorsed by Sinclair Community College or the
 Make Me Admin maintainers.
 
 Material changes in this fork:
-- Rebranded product, service, event-source, and registry identifiers to KeyWindow.
+- Rebranded product, service, event-source, and registry identifiers to Sudolet.
 - Ported the application from .NET Framework 4.8 to .NET 10.
 - Replaced the WCF named-pipe/TCP service host with a local named-pipe JSON
   transport restricted to interactive local logons; removed the remote UI/TCP

@@ -256,7 +256,7 @@ namespace LsaLogonSessions
         public static int SendMessageToSession(int sessionId, string message, int messageStyle, int timeout, out int response)
         {
             // TODO: These should be customizable.
-            string messageTitle = "KeyWindow";
+            string messageTitle = "Sudolet";
 
             int MB_SYSTEMMODAL = 0x00001000;
             int MB_SETFOREGROUND = 0x00010000; // The message box becomes the foreground window.

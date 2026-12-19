@@ -18,7 +18,7 @@
 // along with Make Me Admin. If not, see <http://www.gnu.org/licenses/>.
 //
 
-namespace KeyWindow
+namespace Sudolet
 {
     /// <summary>
     /// This enumeration specifies options for logging of elevated processes.

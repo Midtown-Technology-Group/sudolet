@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <RootNamespace>KeyWindow</RootNamespace>
-    <AssemblyName>KeyWindowUI</AssemblyName>
+    <RootNamespace>Sudolet</RootNamespace>
+    <AssemblyName>SudoletUI</AssemblyName>
     <ApplicationIcon>Resources\SecurityLock.ico</ApplicationIcon>
     <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>

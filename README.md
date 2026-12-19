@@ -1,6 +1,6 @@
-# KeyWindow
+# Sudolet
 
-KeyWindow is a Windows local-administrator elevation tool for domain-joined
+Sudolet is a Windows local-administrator elevation tool for domain-joined
 workstations where per-app EPM/Intune is not available. It is a fork of
 [Make Me Admin](https://github.com/pseymour/MakeMeAdmin) v2.5.0, rebranded and
 ported to .NET 10.
@@ -14,9 +14,9 @@ This branch is the first modernization milestone:
   logons (impersonates the connecting client, checks `NT AUTHORITY\INTERACTIVE`,
   and runs authorization as the caller). WCF and the remote UI/TCP feature are
   gone.
-- Rebranded service/event-source/registry identifiers to `KeyWindow`
-  (`SOFTWARE\KeyWindow`, `SOFTWARE\Policies\KeyWindow`, event source
-  `KeyWindow`, pipe `KeyWindow.AdminGroup`).
+- Rebranded service/event-source/registry identifiers to `Sudolet`
+  (`SOFTWARE\Sudolet`, `SOFTWARE\Policies\Sudolet`, event source
+  `Sudolet`, pipe `Sudolet.AdminGroup`).
 - The existing WinForms UI and elevation/expiry logic are retained.
 
 The UAC-prompt interception and shell-verb launcher features are next; this is
@@ -25,7 +25,7 @@ not yet production-ready and has not been exercised on a Windows host yet.
 ## Build
 
 ```powershell
-dotnet build KeyWindow.sln
+dotnet build Sudolet.sln
 ```
 Requires the .NET 10 SDK. `EnableWindowsTargeting` is set so Windows-targeted
 projects also compile on a non-Windows build agent; runtime tests must run on
@@ -40,6 +40,6 @@ Windows.
 
 ## Licensing
 
-GPLv3 (see `LICENSE`). KeyWindow is an independent fork, not affiliated with or
+GPLv3 (see `LICENSE`). Sudolet is an independent fork, not affiliated with or
 endorsed by Sinclair Community College or the Make Me Admin maintainers. See
 `NOTICE` for upstream attribution and changes.

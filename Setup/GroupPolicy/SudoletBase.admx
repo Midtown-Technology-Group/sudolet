@@ -6,13 +6,13 @@
                    schemaVersion="1.0">
 
 	<policyNamespaces>
-		<target prefix="kw" namespace="KeyWindow.Policies.Base" />
+		<target prefix="kw" namespace="Sudolet.Policies.Base" />
 	</policyNamespaces>
 
 	<resources minRequiredRevision="1.0" />
 
 	<categories>
-		<category name="KeyWindowRoot" displayName="$(string.KeyWindowRoot)" explainText="$(string.KeyWindowRoot_Help)" />
+		<category name="SudoletRoot" displayName="$(string.SudoletRoot)" explainText="$(string.SudoletRoot_Help)" />
 	</categories>
 
 </policyDefinitions>

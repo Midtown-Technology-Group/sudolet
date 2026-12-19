@@ -18,7 +18,7 @@
 // along with Make Me Admin. If not, see <http://www.gnu.org/licenses/>.
 //
 
-namespace KeyWindow
+namespace Sudolet
 {
     using Microsoft.Diagnostics.Tracing.Parsers;
     using Microsoft.Diagnostics.Tracing.Parsers.Kernel;
@@ -36,7 +36,7 @@ namespace KeyWindow
     /// This class is the Windows Service, which does privileged work
     /// on behalf of the an unprivileged user.
     /// </summary>
-    public partial class KeyWindowService : ServiceBase
+    public partial class SudoletService : ServiceBase
     {
         /// <summary>
         /// A timer to monitor when administrator rights should be removed.
@@ -60,7 +60,7 @@ namespace KeyWindow
         /// <summary>
         /// Instantiate a new instance of the Make Me Admin Windows service.
         /// </summary>
-        public KeyWindowService()
+        public SudoletService()
         {
             InitializeComponent();
 
@@ -68,7 +68,7 @@ namespace KeyWindow
             this.CanHandleSessionChangeEvent = true;
             */
 
-            this.EventLog.Source = "KeyWindow";
+            this.EventLog.Source = "Sudolet";
             this.AutoLog = false;
 
             this.removalTimer = new System.Timers.Timer()
@@ -356,7 +356,7 @@ namespace KeyWindow
                 {
                     if (this.processWatchSession == null)
                     {
-                        processWatchSession = new TraceEventSession("KeyWindow Process Watch")
+                        processWatchSession = new TraceEventSession("Sudolet Process Watch")
                         {
                             StopOnDispose = true
                         };

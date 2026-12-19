@@ -18,7 +18,7 @@
 // along with Make Me Admin. If not, see <http://www.gnu.org/licenses/>.
 //
 
-namespace KeyWindow
+namespace Sudolet
 {
     using System.ServiceProcess;
 
@@ -32,7 +32,7 @@ namespace KeyWindow
         /// </summary>
         static void Main()
         {
-            ServiceBase.Run(new KeyWindowService());
+            ServiceBase.Run(new SudoletService());
         }
     }
 }

@@ -133,10 +133,10 @@
     <value>&amp;Erteile mir Administratorrechte</value>
   </data>
   <data name="$this.Text" xml:space="preserve">
-    <value>KeyWindow</value>
+    <value>Sudolet</value>
   </data>
   <data name="notifyIcon.Text" xml:space="preserve">
-    <value>KeyWindow</value>
+    <value>Sudolet</value>
   </data>
   <data name="statusStrip1.Text" xml:space="preserve">
     <value>statusStrip1</value>

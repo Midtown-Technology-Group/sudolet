@@ -10,7 +10,7 @@
 		<Property Id="DISABLEADVTSHORTCUTS" Value="1" />
 		<Property Id="INSTALLREMOTESHORTCUT" Secure="yes" Value="0" />
 
-		<Feature Id="KeyWindow" Title="[ProductName]" Level="1">
+		<Feature Id="Sudolet" Title="[ProductName]" Level="1">
 			<ComponentGroupRef Id="EveryComponent" />
 		</Feature>
 	</Package>

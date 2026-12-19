@@ -1,7 +1,7 @@
 <WixLocalization Culture="de" xmlns="http://wixtoolset.org/schemas/v4/wxl" Codepage="1252">
   <String Id="LANG" Value="1031" />
-  <String Id="SoftwareName" Value="KeyWindow" />
-  <String Id="SoftwareManufacturer" Value="KeyWindow" />
+  <String Id="SoftwareName" Value="Sudolet" />
+  <String Id="SoftwareManufacturer" Value="Sudolet" />
   <String Id="AdminRightsRequired" Value="Sie müssen Adminstratorrechte besitzen um diese Software zu installieren." />
   <String Id="NewerVersionInstalled" Value="Eine neuere Version von [ProductName] ist bereits installiert." />
   <String Id="Remote" Value="Remote" />

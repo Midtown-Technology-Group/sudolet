@@ -21,7 +21,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace KeyWindow
+namespace Sudolet
 {
     internal class NativeMethods
     {

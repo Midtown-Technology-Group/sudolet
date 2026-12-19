@@ -18,12 +18,12 @@
 // along with Make Me Admin. If not, see <http://www.gnu.org/licenses/>.
 //
 
-namespace KeyWindow
+namespace Sudolet
 {
     using System;
     using System.Diagnostics.Tracing;
 
-    [EventSource(Name = "KeyWindow")]
+    [EventSource(Name = "Sudolet")]
     public sealed class LoggingProvider : EventSource
     {
         public static LoggingProvider Log = new LoggingProvider();

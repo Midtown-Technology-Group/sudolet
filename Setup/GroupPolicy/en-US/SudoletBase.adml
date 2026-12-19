@@ -4,12 +4,12 @@
                            xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions"
                            revision="1.0"
                            schemaVersion="1.0">
-	<displayName>KeyWindow base policy file</displayName>
-	<description>This file contains the KeyWindow parent category.</description>
+	<displayName>Sudolet base policy file</displayName>
+	<description>This file contains the Sudolet parent category.</description>
 	<resources>
 		<stringTable>
-			<string id="KeyWindowRoot">KeyWindow</string>
-			<string id="KeyWindowRoot_Help">Contains KeyWindow company-specific configuration settings.</string>
+			<string id="SudoletRoot">Sudolet</string>
+			<string id="SudoletRoot_Help">Contains Sudolet company-specific configuration settings.</string>
 		</stringTable>
 	</resources>
 </policyDefinitionResources>

@@ -8,7 +8,7 @@
     <ProjectGuid>{B84EFDD8-CEA0-4CCA-B7B8-3F8AB3A336B4}</ProjectGuid>
     <OutputType>Library</OutputType>
     <AppDesignerFolder>Properties</AppDesignerFolder>
-    <RootNamespace>KeyWindow</RootNamespace>
+    <RootNamespace>Sudolet</RootNamespace>
     <AssemblyName>WiXCustomAction</AssemblyName>
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>

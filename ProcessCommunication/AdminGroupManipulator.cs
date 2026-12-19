@@ -3,10 +3,10 @@
 // Licensed under the GNU General Public License, version 3.
 // See the LICENSE file in the project root for full license information.
 //
-// Fork modifications: KeyWindow (2026).
+// Fork modifications: Sudolet (2026).
 //
 
-namespace KeyWindow
+namespace Sudolet
 {
     using System;
     using System.Collections.Generic;

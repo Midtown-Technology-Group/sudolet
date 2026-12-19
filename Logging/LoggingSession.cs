@@ -19,7 +19,7 @@
 //
 
 
-namespace KeyWindow
+namespace Sudolet
 {
     using System;
     using System.Collections.Generic;

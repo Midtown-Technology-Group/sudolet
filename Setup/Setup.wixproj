@@ -2,7 +2,7 @@
   <Import Project="Sdk.props" Sdk="WixToolset.Sdk" Version="6.0.2" />
   <PropertyGroup>
     <ProductVersion>3.9</ProductVersion>
-    <OutputName>KeyWindow 2.5.0 $(Platform)</OutputName>
+    <OutputName>Sudolet 2.5.0 $(Platform)</OutputName>
     <IncludeSearchPaths></IncludeSearchPaths>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x64' ">
@@ -94,10 +94,10 @@
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
-    <Content Include="GroupPolicy\en-US\KeyWindowBase.adml" />
-    <Content Include="GroupPolicy\en-US\KeyWindow.adml" />
-    <Content Include="GroupPolicy\KeyWindowBase.admx" />
-    <Content Include="GroupPolicy\KeyWindow.admx" />
+    <Content Include="GroupPolicy\en-US\SudoletBase.adml" />
+    <Content Include="GroupPolicy\en-US\Sudolet.adml" />
+    <Content Include="GroupPolicy\SudoletBase.admx" />
+    <Content Include="GroupPolicy\Sudolet.admx" />
   </ItemGroup>
   <ItemGroup>
     <Folder Include="GroupPolicy" />
@@ -109,7 +109,7 @@
   <Import Project="Sdk.targets" Sdk="WixToolset.Sdk" Version="6.0.2" />
   <Target Name="BeforeBuild">
     <!-- Get the assembly version of the service .exe file. -->
-    <GetAssemblyIdentity AssemblyFiles="..\Service\bin\$(Configuration) $(Platform)\KeyWindowService.exe">
+    <GetAssemblyIdentity AssemblyFiles="..\Service\bin\$(Configuration) $(Platform)\SudoletService.exe">
       <Output TaskParameter="Assemblies" ItemName="AsmInfo" />
     </GetAssemblyIdentity>
     <CreateProperty Value="%(AsmInfo.Version)">
@@ -120,12 +120,12 @@
       <Output TaskParameter="Value" PropertyName="ShortVersionNumber" />
     </CreateProperty>
     <!-- In debug configuration, name the .msi file after the solution platform, shortened version
-         number, platform and configuration, e.g., KeyWindow-2.5.0-x64 Debug.msi. -->
+         number, platform and configuration, e.g., Sudolet-2.5.0-x64 Debug.msi. -->
     <CreateProperty Condition=" '$(Configuration)' == 'Debug' " Value="$(SolutionName)-$(ShortVersionNumber)-$(Platform) $(Configuration)">
       <Output TaskParameter="Value" PropertyName="TargetName" />
     </CreateProperty>
     <!-- In non-debug (release) configuration, name the .msi file after the solution platform,
-         shortened version number and platform, e.g., KeyWindow-2.5.0-x64.msi. -->
+         shortened version number and platform, e.g., Sudolet-2.5.0-x64.msi. -->
     <CreateProperty Condition=" '$(Configuration)' != 'Debug' " Value="$(SolutionName)-$(ShortVersionNumber)-$(Platform)">
       <Output TaskParameter="Value" PropertyName="TargetName" />
     </CreateProperty>

@@ -2,7 +2,7 @@
 	<Fragment>
 
 		<StandardDirectory Id="ProgramFiles6432Folder">
-			<Directory Id="INSTALLFOLDER" Name="KeyWindow">
+			<Directory Id="INSTALLFOLDER" Name="Sudolet">
 				<Directory Id="da_Localization" Name="da" />
 				<Directory Id="de_Localization" Name="de" />
 				<Directory Id="fr_Localization" Name="fr" />
@@ -20,7 +20,7 @@
 		<StandardDirectory Id="ProgramMenuFolder" />
 
 		<StandardDirectory Id="CommonAppDataFolder">
-			<Directory Id="MMADataFolder" Name="KeyWindow">
+			<Directory Id="MMADataFolder" Name="Sudolet">
 				<Component Id="RemoveMMADataFolder" Guid="CDFEE69D-6D52-45E6-801E-B2ED74C86F5C">
 					<RemoveFile Id="RemoveAllFiles" Name="*.xml" Directory="MMADataFolder" On="uninstall" />
 					<RemoveFolder Id="RemoveMMADataFolder" Directory="MMADataFolder" On="uninstall" />

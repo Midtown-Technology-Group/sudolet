@@ -18,7 +18,7 @@
 // along with Make Me Admin. If not, see <http://www.gnu.org/licenses/>.
 //
 
-namespace KeyWindow
+namespace Sudolet
 {
     using Microsoft.Win32;
     using System;
@@ -46,7 +46,7 @@ namespace KeyWindow
         {
             get
             {
-                return string.Format("net.tcp://{0}:{1}/KeyWindow/Service", FullyQualifiedHostName, Settings.TCPServicePort);
+                return string.Format("net.tcp://{0}:{1}/Sudolet/Service", FullyQualifiedHostName, Settings.TCPServicePort);
             }
         }
 
@@ -57,7 +57,7 @@ namespace KeyWindow
         {
             get
             {
-                return string.Format("net.pipe://{0}/KeyWindow/Service", FullyQualifiedHostName);
+                return string.Format("net.pipe://{0}/Sudolet/Service", FullyQualifiedHostName);
             }
         }
 
@@ -1064,7 +1064,7 @@ namespace KeyWindow
         /// </summary>
         private static string PreferenceRegistryKeyPath
         {
-            get { return @"Software\KeyWindow"; }
+            get { return @"Software\Sudolet"; }
         }
 
         /// <summary>
@@ -1072,7 +1072,7 @@ namespace KeyWindow
         /// </summary>
         private static string PolicyRegistryKeyPath
         {
-            get { return @"Software\Policies\KeyWindow"; }
+            get { return @"Software\Policies\Sudolet"; }
         }
 
         /// <summary>
