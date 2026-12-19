@@ -18,7 +18,7 @@
 // along with Make Me Admin. If not, see <http://www.gnu.org/licenses/>.
 //
 
-namespace SinclairCC.MakeMeAdmin
+namespace KeyWindow
 {
     using System;
     using System.Collections.Generic;

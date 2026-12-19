@@ -6,16 +6,16 @@
                    schemaVersion="1.0">
 
 	<policyNamespaces>
-		<target prefix="makemeadmin" namespace="SinclairCC.Policies.MakeMeAdmin" />
-		<using prefix="scc" namespace="SinclairCC.Policies.SCC" />
+		<target prefix="makemeadmin" namespace="KeyWindow.Policies" />
+		<using prefix="kw" namespace="KeyWindow.Policies.Base" />
 		<using prefix="windows" namespace="Microsoft.Policies.Windows" />
 	</policyNamespaces>
 
 	<resources minRequiredRevision="1.0" fallbackCulture="en-us" />
 
 	<categories>
-		<category name="MakeMeAdmin" displayName="$(string.MakeMeAdminDisplayName)" explainText="$(string.MakeMeAdminExplainText)">
-			<parentCategory ref="scc:SinclairRoot" />
+		<category name="KeyWindow" displayName="$(string.KeyWindowDisplayName)" explainText="$(string.KeyWindowExplainText)">
+			<parentCategory ref="kw:KeyWindowRoot" />
 		</category>
 	</categories>
 
@@ -25,9 +25,9 @@
 				 class="Machine"
 				 displayName="$(string.AllowedEntitiesDisplayName)"
 				 explainText="$(string.AllowedEntitiesExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 presentation="$(presentation.AllowedEntitiesMultiText_Presentation)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin" />
+			<parentCategory ref="makemeadmin:KeyWindow" />
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<multiText id="AllowedEntitiesMultiText" valueName="Allowed Entities" required="false" maxLength="100" maxStrings="0" />
@@ -38,9 +38,9 @@
 				 class="Machine"
 				 displayName="$(string.RemoteAllowedEntitiesDisplayName)"
 				 explainText="$(string.RemoteAllowedEntitiesExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 presentation="$(presentation.RemoteAllowedEntitiesMultiText_Presentation)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin" />
+			<parentCategory ref="makemeadmin:KeyWindow" />
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<multiText id="RemoteAllowedEntitiesMultiText" valueName="Remote Allowed Entities" required="false" maxLength="100" maxStrings="0" />
@@ -51,9 +51,9 @@
 				 class="Machine"
 				 displayName="$(string.AutomaticallyAddAllowedEntitiesDisplayName)"
 				 explainText="$(string.AutomaticallyAddAllowedEntitiesExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 presentation="$(presentation.AllowedAutomaticallyAddMultiText_Presentation)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin" />
+			<parentCategory ref="makemeadmin:KeyWindow" />
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<multiText id="AllowedAutomaticallyAddEntitiesMultiText" valueName="Automatic Add Allowed" required="false" maxLength="100" maxStrings="0" />
@@ -64,9 +64,9 @@
 				 class="Machine"
 				 displayName="$(string.DeniedEntitiesDisplayName)"
 				 explainText="$(string.DeniedEntitiesExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 presentation="$(presentation.DeniedEntitiesMultiText_Presentation)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin" />
+			<parentCategory ref="makemeadmin:KeyWindow" />
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<multiText id="DeniedEntitiesMultiText" valueName="Denied Entities" required="false" maxLength="100" maxStrings="0" />
@@ -77,9 +77,9 @@
 				 class="Machine"
 				 displayName="$(string.RemoteDeniedEntitiesDisplayName)"
 				 explainText="$(string.RemoteDeniedEntitiesExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 presentation="$(presentation.RemoteDeniedEntitiesMultiText_Presentation)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin" />
+			<parentCategory ref="makemeadmin:KeyWindow" />
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<multiText id="RemoteDeniedEntitiesMultiText" valueName="Remote Denied Entities" required="false" maxLength="100" maxStrings="0" />
@@ -90,9 +90,9 @@
 				 class="Machine"
 				 displayName="$(string.AutomaticallyAddDeniedEntitiesDisplayName)"
 				 explainText="$(string.AutomaticallyAddDeniedEntitiesExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 presentation="$(presentation.DeniedAutomaticallyAddMultiText_Presentation)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin" />
+			<parentCategory ref="makemeadmin:KeyWindow" />
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<multiText id="DeniedAutomaticallyAddEntitiesMultiText" valueName="Automatic Add Denied" required="false" maxLength="100" maxStrings="0" />
@@ -103,10 +103,10 @@
 			 class="Machine"
 			 displayName="$(string.RenewalsAllowedDisplayName)"
 			 explainText="$(string.RenewalsAllowedExplainText)"
-			 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+			 key="SOFTWARE\Policies\KeyWindow"
 			 valueName="Renewals Allowed"
 			 presentation="$(presentation.Renewals_Allowed_Spin)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<decimal id="RenewalsAllowedValue" required="true" valueName="Renewals Allowed" minValue="0" maxValue="100" storeAsText="false" />
@@ -117,10 +117,10 @@
 				 class="Machine"
 				 displayName="$(string.AdminRightsTimeoutDisplayName)"
 				 explainText="$(string.AdminRightsTimeoutExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 valueName="Admin Rights Timeout"
 				 presentation="$(presentation.Admin_Rights_Timeout_Spin)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<decimal id="AdminRightsTimeoutValue" required="true" valueName="Admin Rights Timeout" minValue="1" maxValue="1440" storeAsText="false" />
@@ -131,10 +131,10 @@
 				 class="Machine"
 				 displayName="$(string.LogOffAfterExpirationDisplayName)"
 				 explainText="$(string.LogOffAfterExpirationExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 valueName="Log Off After Expiration"
 				 presentation="$(presentation.Log_Off_After_Expiration_Spin)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<decimal id="LogOffAfterExpirationValue" required="true" valueName="Log Off After Expiration" minValue="1" storeAsText="false" />
@@ -145,9 +145,9 @@
 			 class="Machine"
 			 displayName="$(string.LogOffMessageDisplayName)"
 			 explainText="$(string.LogOffMessageExplainText)"
-			 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+			 key="SOFTWARE\Policies\KeyWindow"
 			 presentation="$(presentation.Log_Off_Message_TextBox)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<multiText id="LogOffMessageTextBox" valueName="Log Off Message"/>
@@ -158,10 +158,10 @@
 				 class="Machine"
 				 displayName="$(string.TCPServicePortDisplayName)"
 				 explainText="$(string.TCPServicePortExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 valueName="TCP Service Port"
 				 presentation="$(presentation.TCP_Service_Port_Spin)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<decimal id="TCPServicePortValue" required="true" valueName="TCP Service Port" minValue="1" maxValue="1440" storeAsText="false" />
@@ -172,9 +172,9 @@
 				class="Machine"
 				displayName="$(string.TimeoutOverrideDisplayName)"
 				explainText="$(string.TimeoutOverrideExplainText)"
-				key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin\Timeout Overrides"
+				key="SOFTWARE\Policies\KeyWindow\Timeout Overrides"
 				presentation="$(presentation.TimeoutOverrideList_Presentation)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin" />
+			<parentCategory ref="makemeadmin:KeyWindow" />
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<list id="TimeoutOverrideListBox" explicitValue="true" />
@@ -185,9 +185,9 @@
 				 class="Machine"
 				 displayName="$(string.RemoveOnLogoutDisplayName)"
 				 explainText="$(string.RemoveOnLogoutExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 valueName="Remove Admin Rights On Logout">
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<enabledValue>
 				<decimal value="1" />
@@ -201,9 +201,9 @@
 				 class="Machine"
 				 displayName="$(string.OverrideOutsideProcessDisplayName)"
 				 explainText="$(string.OverrideOutsideProcessExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 valueName="Override Removal By Outside Process">
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<enabledValue>
 				<decimal value="1" />
@@ -217,9 +217,9 @@
 				 class="Machine"
 				 displayName="$(string.RequireAuthForPrivilegesDisplayName)"
 				 explainText="$(string.RequireAuthForPrivilegesExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 valueName="Require Authentication For Privileges">
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<enabledValue>
 				<decimal value="1" />
@@ -233,9 +233,9 @@
 				 class="Machine"
 				 displayName="$(string.AllowRemoteRequestsDisplayName)"
 				 explainText="$(string.AllowRemoteRequestsExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 valueName="Allow Remote Requests">
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<enabledValue>
 				<decimal value="1" />
@@ -249,9 +249,9 @@
 				 class="Machine"
 				 displayName="$(string.EndRemoteSessionsDisplayName)"
 				 explainText="$(string.EndRemoteSessionsExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 valueName="End Remote Sessions Upon Expiration">
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<enabledValue>
 				<delete />
@@ -265,9 +265,9 @@
 				 class="Machine"
 				 displayName="$(string.CloseApplicationDisplayName)"
 				 explainText="$(string.CloseApplicationExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 valueName="Close Application Upon Expiration">
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<enabledValue>
 				<delete />
@@ -281,9 +281,9 @@
 				 class="Machine"
 				 displayName="$(string.SyslogServersDisplayName)"
 				 explainText="$(string.SyslogServersExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 presentation="$(presentation.SyslogMultiText_Presentation)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin" />
+			<parentCategory ref="makemeadmin:KeyWindow" />
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<multiText id="SyslogMultiText" valueName="Syslog Servers" required="false" maxLength="200" maxStrings="0" />
@@ -294,10 +294,10 @@
 				 class="Machine"
 				 displayName="$(string.PromptForReasonDisplayName)"
 				 explainText="$(string.PromptForReasonExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 presentation="$(presentation.PromptForReasonEnum_Presentation)"
 				 valueName="Prompt For Reason">
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<enum id="PromptForReasonEnum" valueName="Prompt For Reason" required="true">
@@ -324,9 +324,9 @@
 				 class="Machine"
 				 displayName="$(string.AllowFreeTextReasonDisplayName)"
 				 explainText="$(string.AllowFreeTextReasonExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 valueName="Allow Free Form Reason">
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<enabledValue>
 				<delete />
@@ -340,9 +340,9 @@
 				 class="Machine"
 				 displayName="$(string.CannedReasonsDisplayName)"
 				 explainText="$(string.CannedReasonsExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 presentation="$(presentation.CannedReasonsMultiText_Presentation)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin" />
+			<parentCategory ref="makemeadmin:KeyWindow" />
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<multiText id="CannedReasonsMultiText" valueName="Canned Reasons" required="false" maxLength="100" maxStrings="0" />
@@ -353,10 +353,10 @@
 				 class="Machine"
 				 displayName="$(string.MaximumReasonLengthDisplayName)"
 				 explainText="$(string.MaximumReasonLengthExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 valueName="Maximum Reason Length"
 				 presentation="$(presentation.Maximum_Reason_Length_Spin)" >
-			<parentCategory ref="makemeadmin:MakeMeAdmin"></parentCategory>
+			<parentCategory ref="makemeadmin:KeyWindow"></parentCategory>
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<decimal id="MaximumReasonLengthValue" required="true" valueName="Maximum Reason Length" minValue="5" maxValue="4096" storeAsText="false" />
@@ -367,9 +367,9 @@
 				 class="Machine"
 				 displayName="$(string.LogElevatedProcessesDisplayName)"
 				 explainText="$(string.LogElevatedProcessesExplainText)"
-				 key="SOFTWARE\Policies\Sinclair Community College\Make Me Admin"
+				 key="SOFTWARE\Policies\KeyWindow"
 				 presentation="$(presentation.LogElevatedProcesses_Presentation)">
-			<parentCategory ref="makemeadmin:MakeMeAdmin" />
+			<parentCategory ref="makemeadmin:KeyWindow" />
 			<supportedOn ref="windows:SUPPORTED_Windows7" />
 			<elements>
 				<enum id="ProcessLoggingDropDown" valueName="Log Elevated Processes" required="true">

@@ -1,4 +1,4 @@
-﻿// 
+// 
 // Copyright © 2010-2025, Sinclair Community College
 // Licensed under the GNU General Public License, version 3.
 // See the LICENSE file in the project root for full license information.  
@@ -18,12 +18,11 @@
 // along with Make Me Admin. If not, see <http://www.gnu.org/licenses/>.
 //
 
-namespace SinclairCC.MakeMeAdmin
+namespace KeyWindow
 {
     using System;
     using System.Reflection;
     using System.Security.Principal;
-    using System.ServiceModel;
     using System.Windows.Forms;
 
     /// <summary>
@@ -100,19 +99,25 @@ namespace SinclairCC.MakeMeAdmin
             if (this.userIsAdmin != this.userWasAdminOnLastCheck)
             { // The user's administrator status has changed.
 
-                NetNamedPipeBinding namedPipeBinding = new NetNamedPipeBinding(NetNamedPipeSecurityMode.Transport);
-                ChannelFactory<IAdminGroup> namedPipeFactory = new ChannelFactory<IAdminGroup>(namedPipeBinding, Settings.NamedPipeServiceBaseAddress);
-                IAdminGroup namedPipeChannel = namedPipeFactory.CreateChannel();
-
                 this.userWasAdminOnLastCheck = this.userIsAdmin;
 
-                if ((!this.userIsAdmin) && (!namedPipeChannel.UserIsInList()))
+                bool userIsInList = false;
+                try
+                {
+                    using (AdminGroupClient client = new AdminGroupClient())
+                    {
+                        userIsInList = client.UserIsInList();
+                    }
+                }
+                catch (Exception)
+                {
+                }
+
+                if ((!this.userIsAdmin) && (!userIsInList))
                 {
                     this.notifyIconTimer.Stop();
                     notifyIcon.ShowBalloonTip(5000, Properties.Resources.ApplicationName, string.Format(Properties.Resources.UIMessageRemovedFromGroup, LocalAdministratorGroup.LocalAdminGroupName), ToolTipIcon.Info);
                 }
-
-                namedPipeFactory.Close();
             }
         }
 
@@ -312,25 +317,10 @@ namespace SinclairCC.MakeMeAdmin
         /// </param>
         private void addUserBackgroundWorker_DoWork(object sender, System.ComponentModel.DoWorkEventArgs e)
         {
-            NetNamedPipeBinding binding = new NetNamedPipeBinding(NetNamedPipeSecurityMode.Transport);
-            ChannelFactory<IAdminGroup> namedPipeFactory = new ChannelFactory<IAdminGroup>(binding, Settings.NamedPipeServiceBaseAddress);
-            IAdminGroup channel = namedPipeFactory.CreateChannel();
-
-            try
+            using (AdminGroupClient client = new AdminGroupClient())
             {
-                channel.AddUserToAdministratorsGroup();
+                client.AddUserToAdministratorsGroup();
             }
-            catch (System.ServiceModel.EndpointNotFoundException)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-                throw;
-                // TODO: What do we do with this error?
-            }
-
-            namedPipeFactory.Close();
         }
 
 
@@ -403,11 +393,10 @@ namespace SinclairCC.MakeMeAdmin
         /// </param>
         private void removeUserBackgroundWorker_DoWork(object sender, System.ComponentModel.DoWorkEventArgs e)
         {
-            NetNamedPipeBinding binding = new NetNamedPipeBinding(NetNamedPipeSecurityMode.Transport);
-            ChannelFactory<IAdminGroup> namedPipeFactory = new ChannelFactory<IAdminGroup>(binding, Settings.NamedPipeServiceBaseAddress);
-            IAdminGroup channel = namedPipeFactory.CreateChannel();
-            channel.RemoveUserFromAdministratorsGroup(RemovalReason.UserRequest);
-            namedPipeFactory.Close();
+            using (AdminGroupClient client = new AdminGroupClient())
+            {
+                client.RemoveUserFromAdministratorsGroup(RemovalReason.UserRequest);
+            }
         }
 
 
@@ -526,16 +515,15 @@ namespace SinclairCC.MakeMeAdmin
             bool userIsAuthorizedLocally = adminGroupManipulator.UserIsAuthorizedLocally();
             */
             
-            NetNamedPipeBinding binding = new NetNamedPipeBinding(NetNamedPipeSecurityMode.Transport);
-            ChannelFactory<IAdminGroup> namedPipeFactory = new ChannelFactory<IAdminGroup>(binding, Settings.NamedPipeServiceBaseAddress);
-            IAdminGroup channel = namedPipeFactory.CreateChannel();
             bool userIsAuthorizedLocally = false;
             try
             {
-                userIsAuthorizedLocally = channel.UserIsAuthorizedLocally();
-                namedPipeFactory.Close();
+                using (AdminGroupClient client = new AdminGroupClient())
+                {
+                    userIsAuthorizedLocally = client.UserIsAuthorizedLocally();
+                }
             }
-            catch (EndpointNotFoundException exception)
+            catch (Exception exception)
             {
                 System.Text.StringBuilder message = new System.Text.StringBuilder(exception.Message);
                 if (null != exception.InnerException)
@@ -545,11 +533,7 @@ namespace SinclairCC.MakeMeAdmin
                     message.Append(Environment.NewLine);
                     message.Append(exception.InnerException.Message);
                 }
-                MessageBox.Show(this, exception.Message, Properties.Resources.ApplicationName, MessageBoxButtons.OK, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1);
-            }
-            catch (CommunicationObjectFaultedException)
-            {
-                // This typically happens when trying to dispose of the ChannelFactory<> object.
+                MessageBox.Show(this, message.ToString(), Properties.Resources.ApplicationName, MessageBoxButtons.OK, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1);
             }
 
             // Enable the "grant admin rights" button, if the user is not already

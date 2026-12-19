@@ -4,12 +4,12 @@
                            xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions"
                            revision="1.0"
                            schemaVersion="1.0">
-	<displayName>Make Me Admin application policy file</displayName>
+	<displayName>KeyWindow application policy file</displayName>
 	<description></description>
 	<resources>
 		<stringTable>
-			<string id="MakeMeAdminDisplayName">Make Me Admin</string>
-			<string id="MakeMeAdminExplainText">Make Me Admin allows users to grant themselves administrator privileges for a defined period of time.</string>
+			<string id="KeyWindowDisplayName">KeyWindow</string>
+			<string id="KeyWindowExplainText">KeyWindow allows users to grant themselves administrator privileges for a defined period of time.</string>
 
 			<string id="AllowedEntitiesDisplayName">Allowed Entities (Local)</string>
 			<string id="AllowedEntitiesExplainText">Specifies the security IDs (SIDs) or names of the users or groups allowed to gain administrative rights on the local computer.</string>
@@ -87,7 +87,7 @@
 			<string id="Optional">Optional</string>
 			<string id="Required">Required</string>
 			<string id="LogElevatedProcessesDisplayName">Log Elevated Processes</string>
-			<string id="LogElevatedProcessesExplainText">Determines when Make Me Admin logs processes that are run with elevated privileges.</string>
+			<string id="LogElevatedProcessesExplainText">Determines when KeyWindow logs processes that are run with elevated privileges.</string>
 			<string id="ProcessLogging_Never">Never</string>
 			<string id="ProcessLogging_OnlyWhenAdmin">Only While Administrator</string>
 			<string id="ProcessLogging_Always">Always</string>

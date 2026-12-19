@@ -136,7 +136,7 @@
     <value>Lokaler Maschinenkontext ist null.</value>
   </data>
   <data name="RemovalReasonServiceStopped" xml:space="preserve">
-    <value>Make Me Admin Dienst gestoppt</value>
+    <value>KeyWindow Dienst gestoppt</value>
   </data>
   <data name="RemovalReasonTimeout" xml:space="preserve">
     <value>Zeitüberschreitung abgelaufen</value>
@@ -148,7 +148,7 @@
     <value>Benutzer hat Entfernung angefordert</value>
   </data>
   <data name="RemovingUserFromList" xml:space="preserve">
-    <value>Entferne den Benutzer aus Make Me Admin's Liste.</value>
+    <value>Entferne den Benutzer aus KeyWindow's Liste.</value>
   </data>
   <data name="RemovingUserReturnedError" xml:space="preserve">
     <value>Entfernen des Benutzers {0} ({1}) aus der Administratorengruppe erzeugte Fehlercode {1}.</value>

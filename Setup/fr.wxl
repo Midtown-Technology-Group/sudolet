@@ -1,7 +1,7 @@
-﻿<WixLocalization Culture="fr" xmlns="http://wixtoolset.org/schemas/v4/wxl" Codepage="1252">
+<WixLocalization Culture="fr" xmlns="http://wixtoolset.org/schemas/v4/wxl" Codepage="1252">
   <String Id="LANG" Value="3084" />
-  <String Id="SoftwareName" Value="Make Me Admin" />
-  <String Id="SoftwareManufacturer" Value="Sinclair Community College" />
+  <String Id="SoftwareName" Value="KeyWindow" />
+  <String Id="SoftwareManufacturer" Value="KeyWindow" />
   <String Id="AdminRightsRequired" Value="Vous devez disposer des droits d'administrateur pour installer ce logiciel." />
   <String Id="NewerVersionInstalled" Value="Une version plus récente de [ProductName] est déjà installée." />
   <String Id="Remote" Value="Éloigné" />

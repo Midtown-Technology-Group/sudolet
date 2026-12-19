@@ -1,4 +1,4 @@
-﻿// 
+// 
 // Copyright © 2010-2025, Sinclair Community College
 // Licensed under the GNU General Public License, version 3.
 // See the LICENSE file in the project root for full license information.  
@@ -256,7 +256,7 @@ namespace LsaLogonSessions
         public static int SendMessageToSession(int sessionId, string message, int messageStyle, int timeout, out int response)
         {
             // TODO: These should be customizable.
-            string messageTitle = "Make Me Admin";
+            string messageTitle = "KeyWindow";
 
             int MB_SYSTEMMODAL = 0x00001000;
             int MB_SETFOREGROUND = 0x00010000; // The message box becomes the foreground window.

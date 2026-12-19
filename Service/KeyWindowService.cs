@@ -1,4 +1,4 @@
-﻿// 
+// 
 // Copyright © 2010-2025, Sinclair Community College
 // Licensed under the GNU General Public License, version 3.
 // See the LICENSE file in the project root for full license information.  
@@ -18,7 +18,7 @@
 // along with Make Me Admin. If not, see <http://www.gnu.org/licenses/>.
 //
 
-namespace SinclairCC.MakeMeAdmin
+namespace KeyWindow
 {
     using Microsoft.Diagnostics.Tracing.Parsers;
     using Microsoft.Diagnostics.Tracing.Parsers.Kernel;
@@ -26,10 +26,8 @@ namespace SinclairCC.MakeMeAdmin
     using System;
     using System.ComponentModel;
     using System.Linq;
-    using System.Runtime.Serialization.Formatters.Binary;
     using System.Collections.Generic;
     using System.Security.Principal;
-    using System.ServiceModel;
     using System.ServiceProcess;
     using System.Threading.Tasks;
     using System.Security.Cryptography;
@@ -38,7 +36,7 @@ namespace SinclairCC.MakeMeAdmin
     /// This class is the Windows Service, which does privileged work
     /// on behalf of the an unprivileged user.
     /// </summary>
-    public partial class MakeMeAdminService : ServiceBase
+    public partial class KeyWindowService : ServiceBase
     {
         /// <summary>
         /// A timer to monitor when administrator rights should be removed.
@@ -46,22 +44,9 @@ namespace SinclairCC.MakeMeAdmin
         private readonly System.Timers.Timer removalTimer;
 
         /// <summary>
-        /// A Windows Communication Foundation (WCF) service host which communicates over named pipes.
+        /// Local named-pipe server exposed to the interactive user UI.
         /// </summary>
-        /// <remarks>
-        /// This service host exists for communication on the local computer. It is not accessible
-        /// from remote computers, and it is therefore always enabled.
-        /// </remarks>
-        private ServiceHost namedPipeServiceHost = null;
-
-        /// <summary>
-        /// A Windows Communication Foundation (WCF) service host which communicates over TCP.
-        /// </summary>
-        /// <remarks>
-        /// This service host exists for communication from remote computers. It is only
-        /// created if the remote administrator rights setting is enabled (true).
-        /// </remarks>
-        private ServiceHost tcpServiceHost = null;
+        private AdminGroupPipeServer namedPipeServer = null;
 
         private TraceEventSession processWatchSession = null;
 
@@ -69,15 +54,13 @@ namespace SinclairCC.MakeMeAdmin
 
         private readonly static Queue<ElevatedProcessInformation> elevatedProcessList = new Queue<ElevatedProcessInformation>();
 
-        // TODO: Is this name the same on non-English Windows?
-        private readonly string portSharingServiceName = "NetTcpPortSharing";
 
 
 
         /// <summary>
         /// Instantiate a new instance of the Make Me Admin Windows service.
         /// </summary>
-        public MakeMeAdminService()
+        public KeyWindowService()
         {
             InitializeComponent();
 
@@ -85,7 +68,7 @@ namespace SinclairCC.MakeMeAdmin
             this.CanHandleSessionChangeEvent = true;
             */
 
-            this.EventLog.Source = "Make Me Admin";
+            this.EventLog.Source = "KeyWindow";
             this.AutoLog = false;
 
             this.removalTimer = new System.Timers.Timer()
@@ -159,11 +142,7 @@ namespace SinclairCC.MakeMeAdmin
                     bool processShouldBeLogged = (Settings.LogElevatedProcesses == ElevatedProcessLogging.Always);
                     if (Settings.LogElevatedProcesses == ElevatedProcessLogging.OnlyWhenAdmin)
                     {
-                        NetNamedPipeBinding binding = new NetNamedPipeBinding(NetNamedPipeSecurityMode.Transport);
-                        ChannelFactory<IAdminGroup> namedPipeFactory = new ChannelFactory<IAdminGroup>(binding, Settings.NamedPipeServiceBaseAddress);
-                        IAdminGroup channel = namedPipeFactory.CreateChannel();
-                        processShouldBeLogged = channel.UserSessionIsInList(elevatedProcess.SessionID);
-                        namedPipeFactory.Close();
+                        processShouldBeLogged = new AdminGroupManipulator().UserSessionIsInList(elevatedProcess.SessionID);
                     }
 
                     if (processShouldBeLogged)
@@ -323,164 +302,16 @@ namespace SinclairCC.MakeMeAdmin
 
 
         /// <summary>
-        /// Creates the WCF Service Host which is accessible via named pipes.
+        /// Starts the local named-pipe server used by the interactive UI.
         /// </summary>
-        private void OpenNamedPipeServiceHost()
+        private void OpenNamedPipeServer()
         {
-            if (null != this.namedPipeServiceHost)
+            if (this.namedPipeServer != null)
             {
-                this.namedPipeServiceHost.Close();
+                this.namedPipeServer.Stop();
             }
-            this.namedPipeServiceHost = new ServiceHost(typeof(AdminGroupManipulator), new Uri(Settings.NamedPipeServiceBaseAddress));
-            this.namedPipeServiceHost.Faulted += ServiceHostFaulted;
-            NetNamedPipeBinding binding = new NetNamedPipeBinding(NetNamedPipeSecurityMode.Transport);
-            this.namedPipeServiceHost.AddServiceEndpoint(typeof(IAdminGroup), binding, Settings.NamedPipeServiceBaseAddress);
-            this.namedPipeServiceHost.Open();
-        }
-
-
-        /// <summary>
-        /// Creates the WCF Service Host which is accessible via TCP.
-        /// </summary>
-        private void OpenTcpServiceHost()
-        {
-            if ((null != this.tcpServiceHost) && (this.tcpServiceHost.State == CommunicationState.Opened))
-            {
-                this.tcpServiceHost.Close();
-            }
-
-            this.tcpServiceHost = new ServiceHost(typeof(AdminGroupManipulator), new Uri(Settings.TcpServiceBaseAddress));
-            this.tcpServiceHost.Faulted += ServiceHostFaulted;
-            NetTcpBinding binding = new NetTcpBinding(SecurityMode.Transport)
-            {
-                PortSharingEnabled = true
-            };
-
-            // If port sharing is enabled, then the Net.Tcp Port Sharing Service must be available as well.
-            if (PortSharingServiceExists)
-            {
-                ServiceController controller = new ServiceController(portSharingServiceName);
-                switch (controller.StartType)
-                {
-                    case ServiceStartMode.Disabled:
-                        ApplicationLog.WriteEvent(Properties.Resources.PortSharingServiceDisabledMessage, EventID.RemoteAccessFailure, System.Diagnostics.EventLogEntryType.Warning);
-                        return;
-                    /*
-                    case ServiceStartMode.Automatic:
-                        break;
-                    case ServiceStartMode.Manual:
-                        int waitCount = 0;
-                        while ((controller.Status != ServiceControllerStatus.Running) && (waitCount < 10))
-                        {
-                            switch (controller.Status)
-                            {
-                                case ServiceControllerStatus.Paused:
-                                    controller.Continue();
-                                    controller.WaitForStatus(ServiceControllerStatus.Running, new TimeSpan(0, 0, 5));
-                                    break;
-                                case ServiceControllerStatus.Stopped:
-                                    try
-                                    {
-                                        controller.Start();
-                                        controller.WaitForStatus(ServiceControllerStatus.Running, new TimeSpan(0, 0, 5));
-                                    }
-                                    catch (Win32Exception win32Exception)
-                                    {
-                                        ApplicationLog.WriteEvent(win32Exception.Message, EventID.RemoteAccessFailure, System.Diagnostics.EventLogEntryType.Error);
-                                    }
-                                    catch (InvalidOperationException invalidOpException)
-                                    {
-                                        ApplicationLog.WriteEvent(invalidOpException.Message, EventID.RemoteAccessFailure, System.Diagnostics.EventLogEntryType.Error);
-                                    }
-                                    break;
-                            }
-                            System.Threading.Thread.Sleep(1000);
-                            waitCount++;
-                        }
-
-                        if (controller.Status != ServiceControllerStatus.Running)
-                        {
-                            // TODO: i18n.
-                            ApplicationLog.WriteEvent(string.Format("Port {0} is already in use, but the Net.Tcp Port Sharing Service is not running. Remote access will not be available.", Settings.TCPServicePort), EventID.RemoteAccessFailure, System.Diagnostics.EventLogEntryType.Warning);
-                        }
-
-                        break;
-                    */
-                }
-                controller.Close();
-            }
-            else
-            {
-                // TODO: i18n.  
-                ApplicationLog.WriteEvent(string.Format("Port {0} is already in use, but the Net.Tcp Port Sharing Service does not exist. Remote access will not be available.", Settings.TCPServicePort), EventID.RemoteAccessFailure, System.Diagnostics.EventLogEntryType.Warning);
-                return;
-            }
-
-            this.tcpServiceHost.AddServiceEndpoint(typeof(IAdminGroup), binding, Settings.TcpServiceBaseAddress);
-
-            try
-            {
-                this.tcpServiceHost.Open();
-            }
-            catch (ObjectDisposedException)
-            {
-                // TODO: i18n.
-                ApplicationLog.WriteEvent("The communication object is in a Closing or Closed state and cannot be modified.", EventID.RemoteAccessFailure, System.Diagnostics.EventLogEntryType.Warning);
-            }
-            catch (InvalidOperationException)
-            {
-                // TODO: i18n.
-                ApplicationLog.WriteEvent("The communication object is not in a Opened or Opening state and cannot be modified.", EventID.RemoteAccessFailure, System.Diagnostics.EventLogEntryType.Warning);
-            }
-            catch (CommunicationObjectFaultedException)
-            {
-                // TODO: i18n.
-                ApplicationLog.WriteEvent("The communication object is in a Faulted state and cannot be modified.", EventID.RemoteAccessFailure, System.Diagnostics.EventLogEntryType.Warning);
-            }
-            catch (System.TimeoutException)
-            {
-                // TODO: i18n.
-                ApplicationLog.WriteEvent("The default interval of time that was allotted for the operation was exceeded before the operation was completed.", EventID.RemoteAccessFailure, System.Diagnostics.EventLogEntryType.Warning);
-            }
-        }
-
-        private bool PortSharingServiceExists
-        {
-            get
-            {
-                bool serviceExists = false;
-                ServiceController[] services = ServiceController.GetServices();
-                for (int i = 0; (i < services.Length) && (!serviceExists); i++)
-                {
-                    serviceExists |= (string.Compare(services[i].ServiceName, portSharingServiceName, true) == 0);
-                }
-                return serviceExists;
-            }
-        }
-
-        /*
-        private bool TcpPortInUse
-        {
-            get
-            {
-                System.Net.NetworkInformation.IPGlobalProperties globalIPProps = System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties();
-                return globalIPProps.GetActiveTcpListeners().Where(n => n.Port == Settings.TCPServicePort).Count() > 0;
-            }
-        }
-        */
-
-        /// <summary>
-        /// Handles the faulted event for a WCF service host.
-        /// </summary>
-        /// <param name="sender">
-        /// The service host that has entered the faulted state.
-        /// </param>
-        /// <param name="e">
-        /// Data related to the event.
-        /// </param>
-        private void ServiceHostFaulted(object sender, EventArgs e)
-        {
-            ApplicationLog.WriteEvent(Properties.Resources.ServiceHostFaulted, EventID.DebugMessage, System.Diagnostics.EventLogEntryType.Warning);
+            this.namedPipeServer = new AdminGroupPipeServer();
+            this.namedPipeServer.Start();
         }
 
 
@@ -506,31 +337,8 @@ namespace SinclairCC.MakeMeAdmin
             // Create the Windows Event Log source for this application.
             ApplicationLog.CreateSource();
 
-            // Open the service host which is accessible via named pipes.
-            this.OpenNamedPipeServiceHost();
-
-            // If remote requests are allowed, open the service host which
-            // is accessible via TCP.
-            if (Settings.AllowRemoteRequests)
-            {
-                try
-                {
-                    this.OpenTcpServiceHost();
-                }
-                catch (AddressAlreadyInUseException addressInUseException)
-                {
-                    System.Text.StringBuilder logMessage = new System.Text.StringBuilder(addressInUseException.Message);
-                    logMessage.Append(System.Environment.NewLine);
-                    // TODO: i18n.
-                    logMessage.Append(string.Format("Determine whether another application is using TCP port {0:N0}.", Settings.TCPServicePort));
-                    ApplicationLog.WriteEvent(logMessage.ToString(), EventID.RemoteAccessFailure, System.Diagnostics.EventLogEntryType.Warning);
-                }
-                catch (Exception)
-                {
-                    // TODO: i18n.
-                    ApplicationLog.WriteEvent("Unhandled exception while opening the remote request handler. Remote requests may not be honored.", EventID.RemoteAccessFailure, System.Diagnostics.EventLogEntryType.Warning);
-                }
-            }
+            // Start the local named-pipe server.
+            this.OpenNamedPipeServer();
 
             if ((Settings.LogElevatedProcesses != ElevatedProcessLogging.Never) && (this.processWatchSession == null))
             {
@@ -548,7 +356,7 @@ namespace SinclairCC.MakeMeAdmin
                 {
                     if (this.processWatchSession == null)
                     {
-                        processWatchSession = new TraceEventSession("Make Me Admin Process Watch")
+                        processWatchSession = new TraceEventSession("KeyWindow Process Watch")
                         {
                             StopOnDispose = true
                         };
@@ -589,14 +397,10 @@ namespace SinclairCC.MakeMeAdmin
         {
             EncryptedSettings.RemoveOldUsersFile();
 
-            if ((this.namedPipeServiceHost != null) && (this.namedPipeServiceHost.State == CommunicationState.Opened))
+            if (this.namedPipeServer != null)
             {
-                this.namedPipeServiceHost.Close();
-            }
-
-            if ((this.tcpServiceHost != null) && (this.tcpServiceHost.State == CommunicationState.Opened))
-            {
-                this.tcpServiceHost.Close();
+                this.namedPipeServer.Stop();
+                this.namedPipeServer = null;
             }
 
             this.removalTimer.Stop();

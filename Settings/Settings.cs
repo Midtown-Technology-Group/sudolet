@@ -1,4 +1,4 @@
-﻿// 
+// 
 // Copyright © 2010-2025, Sinclair Community College
 // Licensed under the GNU General Public License, version 3.
 // See the LICENSE file in the project root for full license information.  
@@ -18,7 +18,7 @@
 // along with Make Me Admin. If not, see <http://www.gnu.org/licenses/>.
 //
 
-namespace SinclairCC.MakeMeAdmin
+namespace KeyWindow
 {
     using Microsoft.Win32;
     using System;
@@ -46,7 +46,7 @@ namespace SinclairCC.MakeMeAdmin
         {
             get
             {
-                return string.Format("net.tcp://{0}:{1}/MakeMeAdmin/Service", FullyQualifiedHostName, Settings.TCPServicePort);
+                return string.Format("net.tcp://{0}:{1}/KeyWindow/Service", FullyQualifiedHostName, Settings.TCPServicePort);
             }
         }
 
@@ -57,7 +57,7 @@ namespace SinclairCC.MakeMeAdmin
         {
             get
             {
-                return string.Format("net.pipe://{0}/MakeMeAdmin/Service", FullyQualifiedHostName);
+                return string.Format("net.pipe://{0}/KeyWindow/Service", FullyQualifiedHostName);
             }
         }
 
@@ -1064,7 +1064,7 @@ namespace SinclairCC.MakeMeAdmin
         /// </summary>
         private static string PreferenceRegistryKeyPath
         {
-            get { return string.Format(System.Globalization.CultureInfo.InvariantCulture, @"Software\{0}\{1}", CompanyName, ProductName); }
+            get { return @"Software\KeyWindow"; }
         }
 
         /// <summary>
@@ -1072,7 +1072,7 @@ namespace SinclairCC.MakeMeAdmin
         /// </summary>
         private static string PolicyRegistryKeyPath
         {
-            get { return string.Format(System.Globalization.CultureInfo.InvariantCulture, @"Software\Policies\{0}\{1}", CompanyName, ProductName); }
+            get { return @"Software\Policies\KeyWindow"; }
         }
 
         /// <summary>

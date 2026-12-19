@@ -6,13 +6,13 @@
                    schemaVersion="1.0">
 
 	<policyNamespaces>
-		<target prefix="scc" namespace="SinclairCC.Policies.SCC" />
+		<target prefix="kw" namespace="KeyWindow.Policies.Base" />
 	</policyNamespaces>
 
 	<resources minRequiredRevision="1.0" />
 
 	<categories>
-		<category name="SinclairRoot" displayName="$(string.SinclairRoot)" explainText="$(string.SinclairRoot_Help)" />
+		<category name="KeyWindowRoot" displayName="$(string.KeyWindowRoot)" explainText="$(string.KeyWindowRoot_Help)" />
 	</categories>
 
 </policyDefinitions>

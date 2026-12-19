@@ -1,6 +1,6 @@
-﻿namespace SinclairCC.MakeMeAdmin
+namespace KeyWindow
 {
-    partial class MakeMeAdminService
+    partial class KeyWindowService
     {
         /// <summary> 
         /// Required designer variable.
@@ -29,10 +29,10 @@
         private void InitializeComponent()
         {
             // 
-            // MakeMeAdminService
+            // KeyWindowService
             // 
             this.CanHandleSessionChangeEvent = true;
-            this.ServiceName = "MakeMeAdmin";
+            this.ServiceName = "KeyWindow";
 
         }
 

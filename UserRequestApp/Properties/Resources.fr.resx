@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -16,7 +16,7 @@
     <value>Prêt.</value>
   </data>
   <data name="ApplicationName" xml:space="preserve">
-    <value>Make Me Admin</value>
+    <value>KeyWindow</value>
   </data>
   <data name="CheckingAdminStatus" xml:space="preserve">
     <value>Vérification du statut d'administrateur...</value>
@@ -49,7 +49,7 @@
     <value>tracé de la pile</value>
   </data>
   <data name="UIMessageEnsureServiceRunning" xml:space="preserve">
-    <value>Veuillez s'il vous plaît vous assurer que le service Make Me Admin est démarré.</value>
+    <value>Veuillez s'il vous plaît vous assurer que le service KeyWindow est démarré.</value>
   </data>
   <data name="UIMessageErrorWhileAdding" xml:space="preserve">
     <value>Une erreur s'est produite lors de votre ajout au groupe Administrateurs.</value>

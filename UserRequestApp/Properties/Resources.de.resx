@@ -136,7 +136,7 @@
     <value>Beim Hinzufügen zur Gruppe "Administratoren" ist ein Fehler aufgetreten.</value>
   </data>
   <data name="UIMessageEnsureServiceRunning" xml:space="preserve">
-    <value>Stellen Sie sicher, dass der Make Me Admin Dienst gestartet ist.</value>
+    <value>Stellen Sie sicher, dass der KeyWindow Dienst gestartet ist.</value>
   </data>
   <data name="UIMessageAlreadyHaveRights" xml:space="preserve">
     <value>Sie haben bereits Administratorrechte.</value>
@@ -157,7 +157,7 @@
     <value>Bereit.</value>
   </data>
   <data name="ApplicationName" xml:space="preserve">
-    <value>Make Me Admin</value>
+    <value>KeyWindow</value>
   </data>
   <data name="StackTrace" xml:space="preserve">
     <value>Stapelverfolgung</value>

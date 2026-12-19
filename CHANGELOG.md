@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0-dev] - 2026-12-19
+
+### Changed
+- Forked and rebranded as KeyWindow (product, service, event source, registry keys, namespace).
+- Ported all active projects to .NET 10 (`net10.0-windows`).
+- Replaced WCF named-pipe/TCP service host with local named-pipe JSON IPC; removed remote UI/TCP feature.
+- Removed stale remote/installer test/backup projects from active build.
+
+### Security
+- Named pipe allows interactive local logons only and verifies caller identity by impersonation.
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),

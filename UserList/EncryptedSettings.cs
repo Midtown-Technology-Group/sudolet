@@ -1,4 +1,4 @@
-namespace SinclairCC.MakeMeAdmin
+namespace KeyWindow
 {
     using System;
     using System.Security.Cryptography;
@@ -83,7 +83,7 @@ namespace SinclairCC.MakeMeAdmin
             get
             {
                 const string EncryptedSettingsFile = "users.xml";
-                string filePath = System.IO.Path.Combine(System.Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Make Me Admin");
+                string filePath = System.IO.Path.Combine(System.Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "KeyWindow");
                 filePath = System.IO.Path.Combine(filePath, EncryptedSettingsFile);
                 return filePath;
             }
@@ -94,7 +94,7 @@ namespace SinclairCC.MakeMeAdmin
             get
             {
                 const string EncryptedSettingsFile = "users.xml";
-                string filePath = System.IO.Path.Combine(System.Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Make Me Admin");
+                string filePath = System.IO.Path.Combine(System.Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KeyWindow");
                 filePath = System.IO.Path.Combine(filePath, EncryptedSettingsFile);
                 return filePath;
             }
