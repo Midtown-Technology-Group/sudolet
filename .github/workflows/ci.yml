@@ -59,6 +59,21 @@ jobs:
         run: |
           $env:SUDOLET_RUN_WINDOWS_INTEGRATION = '1'
           dotnet test Sudolet.sln -c Release --no-build --logger "console;verbosity=normal"
+      - name: Test shell verb registration script
+        shell: pwsh
+        run: |
+          dotnet publish Sudolet.UI/Sudolet.UI.csproj -c Release -r win-x64 --self-contained false -o artifacts/ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./packaging/Register-SudoletShellVerbs.ps1 -InstallDirectory artifacts/ui
+          foreach ($ext in '.exe', '.msi', '.bat', '.cmd') {
+            $key = "HKLM:\SOFTWARE\Classes\SystemFileAssociations\$ext\shell\Sudolet.Run\command"
+            $value = (Get-Item -LiteralPath $key).GetValue('')
+            if ($value -notlike '*SudoletUI.exe*--run "%1"*') { throw "Unexpected command for $ext : $value" }
+          }
+          ./packaging/Register-SudoletShellVerbs.ps1 -InstallDirectory artifacts/ui -Uninstall
+          foreach ($ext in '.exe', '.msi', '.bat', '.cmd') {
+            if (Test-Path -LiteralPath "HKLM:\SOFTWARE\Classes\SystemFileAssociations\$ext\shell\Sudolet.Run") { throw "Verb still registered for $ext" }
+          }
       - name: Publish service for end-to-end test
         run: dotnet publish Service/Service.csproj -c Release -r win-x64 --self-contained false -o artifacts/service
       - name: Install and start Sudolet service

@@ -43,8 +43,9 @@ Implemented:
 - Shell launcher MVP (Milestone 2 start): `SudoletUI.exe --run <path> [args...]`
   parses `.exe`, `.msi`, `.bat`, and `.cmd` targets, prompts for a reason, grants
   temporary admin rights, and launches through `ShellExecute`/`msiexec`/`cmd` with
-  the `runas` verb. Launcher policy, service-side target audit, and shell-verb
-  registration remain.
+  the `runas` verb. `packaging/Register-SudoletShellVerbs.ps1` registers
+  per-type "Run with Sudolet" shell verbs until the MSI owns this. Launcher
+  policy and service-side target audit remain.
 - US English UI strings; upstream da/de/fr resource files are not yet ported to
   the new WPF UI.
 - Dependency-free syslog transport replacing `SyslogNet.Client`.

@@ -56,7 +56,7 @@ namespace Sudolet
                 this.AddedUsers = new UserList();
             }
             this.filePath = filePath;
-            if (System.IO.File.Exists(filePath))
+            if (System.IO.File.Exists(filePath) || System.IO.File.Exists(filePath + ".bak"))
             {
                 this.Load(filePath);
             }
@@ -83,6 +83,7 @@ namespace Sudolet
         public static readonly object SyncRoot = new object();
 
         private static bool storageVerified;
+        private static byte[] storageEntropy;
 
         /// <summary>
         /// Verifies or creates the ProgramData storage directory with a protected ACL
@@ -99,8 +100,6 @@ namespace Sudolet
 
                 string filePath = SettingsFilePath;
                 string directoryPath = Path.GetDirectoryName(filePath);
-                Directory.CreateDirectory(directoryPath);
-
                 SecurityIdentifier system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
                 SecurityIdentifier admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
                 bool isSystem;
@@ -109,14 +108,39 @@ namespace Sudolet
                     isSystem = current.IsSystem;
                 }
 
-                DirectoryInfo directory = new DirectoryInfo(directoryPath);
-                if ((directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                if (Directory.Exists(directoryPath))
                 {
-                    throw new InvalidOperationException("The Sudolet data directory must not be a reparse point.");
+                    DirectoryInfo existingDirectory = new DirectoryInfo(directoryPath);
+                    if ((existingDirectory.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        if (!isSystem)
+                        {
+                            throw new InvalidOperationException("The Sudolet data directory must not be a reparse point.");
+                        }
+
+                        Directory.Delete(directoryPath, false);
+                    }
+                    else
+                    {
+                        DirectorySecurity existingSecurity = existingDirectory.GetAccessControl();
+                        SecurityIdentifier existingOwner = existingSecurity.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                        if ((existingOwner == null) || (!existingOwner.Equals(system) && !existingOwner.Equals(admins)))
+                        {
+                            if (!isSystem)
+                            {
+                                throw new InvalidOperationException("The Sudolet data directory owner is not SYSTEM or Administrators.");
+                            }
+
+                            string quarantineDirectory = directoryPath + ".untrusted-" + Guid.NewGuid().ToString("N");
+                            Directory.Move(directoryPath, quarantineDirectory);
+                        }
+                    }
                 }
 
-                DirectorySecurity existingDirectorySecurity = directory.GetAccessControl();
-                SecurityIdentifier directoryOwner = existingDirectorySecurity.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                Directory.CreateDirectory(directoryPath);
+                DirectoryInfo directory = new DirectoryInfo(directoryPath);
+                DirectorySecurity currentDirectorySecurity = directory.GetAccessControl();
+                SecurityIdentifier directoryOwner = currentDirectorySecurity.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
                 if ((directoryOwner == null) || (!directoryOwner.Equals(system) && !directoryOwner.Equals(admins)))
                 {
                     if (!isSystem)
@@ -143,8 +167,39 @@ namespace Sudolet
 
                 HardenExistingFile(new FileInfo(filePath), system, admins, isSystem);
                 HardenExistingFile(new FileInfo(filePath + ".bak"), system, admins, isSystem);
+
+                string entropyPath = GetEntropyFilePath();
+                HardenExistingFile(new FileInfo(entropyPath), system, admins, isSystem);
+                if (!File.Exists(entropyPath))
+                {
+                    byte[] newEntropy = RandomNumberGenerator.GetBytes(32);
+                    using (FileStream stream = new FileStream(entropyPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        stream.Write(newEntropy, 0, newEntropy.Length);
+                        stream.Flush(true);
+                    }
+                }
+
+                byte[] entropy = File.ReadAllBytes(entropyPath);
+                if (entropy.Length < 16)
+                {
+                    throw new InvalidOperationException("The Sudolet storage entropy file is invalid.");
+                }
+
+                storageEntropy = entropy;
                 storageVerified = true;
             }
+        }
+
+        private static string GetEntropyFilePath()
+        {
+            return Path.Combine(Path.GetDirectoryName(SettingsFilePath), "entropy.bin");
+        }
+
+        private static byte[] GetStorageEntropy()
+        {
+            EnsureSecureStorage();
+            return storageEntropy ?? throw new InvalidOperationException("Sudolet storage entropy is unavailable.");
         }
 
         private static void HardenExistingFile(FileInfo file, SecurityIdentifier system, SecurityIdentifier admins, bool isSystem)
@@ -154,21 +209,20 @@ namespace Sudolet
                 return;
             }
 
-            if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                throw new InvalidOperationException("Sudolet data files must not be reparse points.");
-            }
-
             FileSecurity existingFileSecurity = file.GetAccessControl();
             SecurityIdentifier fileOwner = existingFileSecurity.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
-            if ((fileOwner == null) || (!fileOwner.Equals(system) && !fileOwner.Equals(admins)))
+            bool trustedOwner = (fileOwner != null) && (fileOwner.Equals(system) || fileOwner.Equals(admins));
+            bool reparse = (file.Attributes & FileAttributes.ReparsePoint) != 0;
+            if (!trustedOwner || reparse)
             {
                 if (!isSystem)
                 {
-                    throw new InvalidOperationException("A Sudolet data file owner is not SYSTEM or Administrators.");
+                    throw new InvalidOperationException("A Sudolet data file is not trusted.");
                 }
 
-                fileOwner = system;
+                string quarantinePath = file.FullName + ".untrusted-" + Guid.NewGuid().ToString("N");
+                file.MoveTo(quarantinePath);
+                return;
             }
 
             FileSecurity fileSecurity = new FileSecurity();
@@ -435,7 +489,8 @@ namespace Sudolet
                 plaintextBytes = plaintextStream.ToArray();
             }
 
-            byte[] ciphertextBytes = ProtectedData.Protect(plaintextBytes, null, DataProtectionScope.LocalMachine);
+            byte[] entropy = string.Equals(filePath, SettingsFilePath, StringComparison.OrdinalIgnoreCase) ? GetStorageEntropy() : null;
+            byte[] ciphertextBytes = ProtectedData.Protect(plaintextBytes, entropy, DataProtectionScope.LocalMachine);
             string directoryPath = Path.GetDirectoryName(filePath);
             Directory.CreateDirectory(directoryPath);
 
@@ -479,21 +534,29 @@ namespace Sudolet
         /// </param>
         private void Load(string filePath)
         {
-            if (!File.Exists(filePath))
-            {
-                this.AddedUsers = new UserList();
-                return;
-            }
-
-            if (string.Equals(filePath, SettingsFilePath, StringComparison.OrdinalIgnoreCase))
+            bool isDefaultPath = string.Equals(filePath, SettingsFilePath, StringComparison.OrdinalIgnoreCase);
+            if (isDefaultPath)
             {
                 EnsureSecureStorage();
+            }
+
+            if (!File.Exists(filePath))
+            {
+                string missingBackup = filePath + ".bak";
+                if (isDefaultPath && File.Exists(missingBackup))
+                {
+                    this.AddedUsers = ReadUserList(missingBackup, GetStorageEntropy());
+                    return;
+                }
+
+                this.AddedUsers = new UserList();
+                return;
             }
 
             Exception primaryError;
             try
             {
-                this.AddedUsers = ReadUserList(filePath);
+                this.AddedUsers = ReadUserList(filePath, isDefaultPath ? GetStorageEntropy() : null);
                 return;
             }
             catch (Exception exception)
@@ -506,7 +569,7 @@ namespace Sudolet
             {
                 try
                 {
-                    this.AddedUsers = ReadUserList(backupPath);
+                    this.AddedUsers = ReadUserList(backupPath, isDefaultPath ? GetStorageEntropy() : null);
                     try
                     {
                         ApplicationLog.WriteEvent(
@@ -529,10 +592,10 @@ namespace Sudolet
             throw new InvalidDataException("The Sudolet user list could not be loaded.", primaryError);
         }
 
-        private static UserList ReadUserList(string path)
+        private static UserList ReadUserList(string path, byte[] entropy)
         {
             byte[] ciphertextBytes = File.ReadAllBytes(path);
-            byte[] plaintextBytes = ProtectedData.Unprotect(ciphertextBytes, null, DataProtectionScope.LocalMachine);
+            byte[] plaintextBytes = ProtectedData.Unprotect(ciphertextBytes, entropy, DataProtectionScope.LocalMachine);
             EncryptedSettings deserializedSettings;
             using (MemoryStream plaintextStream = new MemoryStream(plaintextBytes))
             using (XmlTextReader reader = new XmlTextReader(plaintextStream))

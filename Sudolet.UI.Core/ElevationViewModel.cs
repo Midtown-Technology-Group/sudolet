@@ -71,9 +71,12 @@ namespace Sudolet.UI.Core
 
         public string TargetNotice => this.pendingLaunch == null
             ? string.Empty
-            : UiStrings.TargetLabel + this.pendingLaunch.TargetPath;
+            : UiStrings.TargetLabel + LaunchCommandBuilder.Describe(this.pendingLaunch);
 
         public string GrantButtonText => this.pendingLaunch == null ? UiStrings.GrantButton : UiStrings.LaunchButton;
+
+        public bool ShouldAutoStart => this.pendingLaunch != null
+            && (this.settings.RequireAuthenticationForPrivileges || this.settings.PromptForReason != ReasonPrompt.None);
 
         public bool CanGrant => this.IsAuthorized && !this.IsBusy && (!this.IsAdministrator || this.pendingLaunch != null);
 

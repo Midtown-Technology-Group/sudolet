@@ -32,6 +32,8 @@ namespace Sudolet.UI.Core.Tests
         [InlineData("--run")]
         [InlineData("--run", @"\\server\share\setup.exe")]
         [InlineData("--run", @"C:\Tools\setup.exe:stream")]
+        [InlineData("--run", @"C:\Tools\run.cmd", "x&calc")]
+        [InlineData("--run", @"C:\Tools\run%PATH%.cmd")]
         [InlineData("--bogus")]
         public void Invalid_arguments_fail(params string[] args)
         {

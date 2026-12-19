@@ -42,8 +42,10 @@ source.
   only; a direct named-pipe client can bypass the credential prompt (reason
   policy is enforced by the service). A service-validated credential proof is
   planned.
-- The `--run` launcher validates local targets and launches through Windows
-  `runas`, but service-side target hashing/audit, publisher checks, policy
-  enforcement, and shell-verb registration are not yet implemented.
+- The `--run` launcher validates local targets, rejects unsafe batch arguments
+  and environment-derived `cmd`/`msiexec` paths, shows the full resolved command,
+  and launches through `ShellExecuteEx("runas")` owned by the main window. Service-
+  side target hashing/audit, publisher checks, and policy enforcement are still
+  pending; mapped drives/short names/junctions are not canonicalized yet.
 - The service event log and syslog forwarding may include usernames and request
   reasons; treat log access as sensitive.

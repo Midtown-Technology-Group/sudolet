@@ -13,6 +13,7 @@ namespace Sudolet.UI
         private readonly DispatcherTimer refreshTimer;
         private readonly Forms.NotifyIcon trayIcon;
         private readonly Forms.ContextMenuStrip trayMenu;
+        private bool isClosed;
 
         public MainWindow(ElevationViewModel viewModel)
         {
@@ -55,8 +56,13 @@ namespace Sudolet.UI
         private async void MainWindowLoaded(object sender, RoutedEventArgs e)
         {
             await this.viewModel.InitializeAsync().ConfigureAwait(true);
+            if (this.isClosed)
+            {
+                return;
+            }
+
             this.refreshTimer.Start();
-            if (this.viewModel.HasPendingLaunch && this.viewModel.GrantCommand.CanExecute(null))
+            if (!this.isClosed && this.viewModel.ShouldAutoStart && this.viewModel.GrantCommand.CanExecute(null))
             {
                 await this.viewModel.GrantCommand.ExecuteAsync(null).ConfigureAwait(true);
             }
@@ -98,6 +104,12 @@ namespace Sudolet.UI
 
         private void MainWindowClosed(object? sender, EventArgs e)
         {
+            this.isClosed = true;
+            if (this.viewModel.GrantCommand.IsRunning)
+            {
+                this.viewModel.GrantCommand.Cancel();
+            }
+
             this.refreshTimer.Stop();
             this.refreshTimer.Tick -= this.RefreshTimerTick;
             this.viewModel.AdministratorGranted -= this.AdministratorGranted;

@@ -90,10 +90,12 @@ namespace Sudolet
             HashSet<SecurityIdentifier> groups = new HashSet<SecurityIdentifier>();
             foreach (SecurityIdentifier groupSid in tokenGroups)
             {
-                if (groupSid != null)
+                if (groupSid == null)
                 {
-                    groups.Add(groupSid);
+                    return null;
                 }
+
+                groups.Add(groupSid);
             }
 
             return new UserIdentitySnapshot(identity.User, name, groups, isRestricted);

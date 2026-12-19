@@ -29,6 +29,9 @@ namespace Sudolet.Targeting.Tests
         [InlineData(@"C:\Tools\..\app.exe", "relative_segment")]
         [InlineData(@"C:\Tools\notes.txt", "disallowed_target_type")]
         [InlineData(@"C:\Tools\*.exe", "invalid_path_character")]
+        [InlineData("C:\\Tools\u0001\\app.exe", "invalid_path_character")]
+        [InlineData(@"C:\Program Files \app.exe", "trailing_dot_or_space")]
+        [InlineData(@"C:\Tools.\app.exe", "trailing_dot_or_space")]
         [InlineData("", "path_required")]
         public void Rejects_unsafe_or_disallowed_paths(string input, string expectedError)
         {

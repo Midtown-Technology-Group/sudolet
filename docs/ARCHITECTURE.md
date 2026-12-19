@@ -73,10 +73,22 @@ closes after launch. On UAC cancellation (Win32 error 1223) the error is shown
 and the grant is left to expire; a failed launch shows an error.
 
 `ShellLauncher` builds a `runas` command via `LaunchCommandBuilder`: `.exe`
-directly, `.msi` through `msiexec.exe /i`, and `.bat`/`.cmd` through `cmd.exe /c`.
-It currently runs in the unprivileged UI process. Service-side target hashing
-(`TargetInspector` exists but is not wired to the pipe yet), publisher checks,
-audit logging, shell-verb registration, and policy enforcement are pending.
+directly, `.msi` through `msiexec.exe /i`, and `.bat`/`.cmd` through
+`cmd.exe /d /s /c`. `cmd.exe`/`msiexec.exe` paths come from
+`Environment.SystemDirectory` (not `ComSpec`/`SystemRoot`). To avoid `cmd`
+injection ("BatBadBut"-class issues), batch targets reject `%`/`!` in the path
+and batch arguments containing `" % ! ^ & | < > ( )` or control characters.
+The UI displays the full resolved command (`LaunchCommandBuilder.Describe`) and
+auto-starts only when a reason or authentication prompt is configured; otherwise
+the user must click Launch. The UI passes the main window handle to
+`ShellExecuteEx` so the UAC prompt is owned.
+
+`packaging/Register-SudoletShellVerbs.ps1` registers per-type "Run with Sudolet"
+verbs for `.exe`, `.msi`, `.bat`, and `.cmd` (and unregisters with `-Uninstall`)
+until the MSI owns this. The launcher currently runs in the unprivileged UI
+process. Service-side target hashing (`TargetInspector` exists but is not wired
+to the pipe yet), publisher checks, audit logging, and policy enforcement are
+pending.
 
 Important limitation: adding the user to Administrators does not change the
 current logon token, so `runas` still raises a Windows UAC credential prompt.
@@ -95,7 +107,15 @@ a service-created elevated token is the longer-term design (Milestone 4).
   are UTC), written atomically with a `.bak` backup, and removed on timeout,
   logoff (when configured), service stop/shutdown, or user request.
 - `%ProgramData%\Sudolet` is created or repaired with a protected ACL granting
-  only SYSTEM and Administrators; untrusted owners are refused outside SYSTEM.
+  only SYSTEM and Administrators. Directories/files with an untrusted owner or
+  reparse point are quarantined by the service rather than trusted. A random
+  32-byte entropy file protected by the same ACL is combined with machine-scope
+  DPAPI, so a standard user cannot forge a valid user list. If the primary list
+  is corrupt, the previous `.bak` is loaded and a warning is logged.
+- Group membership lookup failures fail closed: add, remove, and reconciliation
+  keep the tracked entry and return an error instead of dropping tracking.
+- Text shown in `--run` target notices resolves through the same builder as the
+  launcher (including arguments and `cmd.exe`/`msiexec.exe`).
 - The expiry timer is non-overlapping and all read-modify-write operations on
   the user list share `EncryptedSettings.SyncRoot`.
 - `ValidateAllAddedUsers` reconciles the stored list with actual Administrators

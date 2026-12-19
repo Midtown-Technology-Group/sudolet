@@ -52,7 +52,13 @@ namespace Sudolet.UI.Core
                 targetArguments.Add(args[i]);
             }
 
-            return new CommandLineParseResult(true, new LaunchRequest(normalized, targetArguments), null);
+            LaunchRequest launchRequest = new LaunchRequest(normalized, targetArguments);
+            if (!LaunchCommandBuilder.TryValidate(launchRequest, out string validationError))
+            {
+                return new CommandLineParseResult(true, null, "Invalid launch request: " + validationError);
+            }
+
+            return new CommandLineParseResult(true, launchRequest, null);
         }
     }
 }

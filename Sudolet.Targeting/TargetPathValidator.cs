@@ -52,11 +52,26 @@ namespace Sudolet.Targeting
                 return false;
             }
 
+            foreach (char character in candidate)
+            {
+                if (char.IsControl(character))
+                {
+                    error = "invalid_path_character";
+                    return false;
+                }
+            }
+
             foreach (string segment in candidate.Split('\\'))
             {
                 if (segment == "." || segment == "..")
                 {
                     error = "relative_segment";
+                    return false;
+                }
+
+                if (segment.EndsWith(" ", StringComparison.Ordinal) || segment.EndsWith(".", StringComparison.Ordinal))
+                {
+                    error = "trailing_dot_or_space";
                     return false;
                 }
             }

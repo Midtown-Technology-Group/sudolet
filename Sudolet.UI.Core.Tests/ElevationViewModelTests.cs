@@ -332,6 +332,28 @@ namespace Sudolet.UI.Core.Tests
             Assert.Equal(UiStrings.LaunchFailed, vm.ErrorMessage);
         }
 
+        [Fact]
+        public void Target_notice_shows_resolved_command()
+        {
+            FakeClient client = new FakeClient();
+            LaunchRequest pending = new LaunchRequest(@"C:\Scripts\run.cmd", new[] { "arg 1" });
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, null, pending);
+
+            Assert.Equal(UiStrings.TargetLabel + "cmd.exe /d /s /c \"C:\\Scripts\\run.cmd\" \"arg 1\"", vm.TargetNotice);
+            Assert.False(vm.ShouldAutoStart);
+        }
+
+        [Fact]
+        public void Should_auto_start_when_reason_prompt_is_configured()
+        {
+            FakeClient client = new FakeClient();
+            FakeSettings settings = new FakeSettings { PromptForReason = ReasonPrompt.Required, AllowFreeTextReason = true };
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, settings, null, null, pending);
+
+            Assert.True(vm.ShouldAutoStart);
+        }
+
         private static ElevationViewModel Create(
             FakeClient client,
             FakeSettings settings,

@@ -92,7 +92,9 @@ namespace Sudolet
         {
             this.userSecurityIdentifier = userSecurityIdentifier;
             this.userName = userName;
-            this.expirationDateTime = expirationDateTime;
+            this.expirationDateTime = expirationDateTime.HasValue
+                ? (expirationDateTime.Value.Kind == DateTimeKind.Utc ? expirationDateTime.Value : expirationDateTime.Value.ToUniversalTime())
+                : expirationDateTime;
             this.remoteHostAddress = remoteHostAddress;
             this.renewalsUsed = 0;
         }

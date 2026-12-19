@@ -27,8 +27,12 @@
 ### Security
 - Service-side reason policy validation, immediate rollback on failed add,
   deny-only token group capture, restricted-token rejection, fail-closed deny
-  list, protected ProgramData storage ACL, atomic save with backup recovery,
-  UTC expiration timestamps, non-overlapping expiry timer, and shutdown cleanup.
+  list and membership lookups, protected ProgramData storage ACL with untrusted
+  item quarantine and DPAPI entropy, atomic save with backup recovery, UTC
+  expiration timestamps, non-overlapping expiry timer, and shutdown cleanup.
+- Launcher hardening: batch argument/`cmd` metacharacter rejection, no
+  environment-derived `ComSpec`/`SystemRoot`, resolved command display, owned
+  `ShellExecuteEx` UAC prompt, and click-required launch when no prompt config.
 - Named-pipe server uses an explicit ACL, `FirstPipeInstance`, pre-armed instances,
   bounded reads, two-second timeouts, source-generated JSON, and structured error codes.
 - Caller identity is snapshotted while impersonating and impersonation is reverted

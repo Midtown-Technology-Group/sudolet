@@ -340,16 +340,22 @@ namespace Sudolet
                 try
                 {
                     SecurityIdentifier[] localAdminSids = GetLocalGroupMembers(LocalAdminGroupName);
-                    bool inGroup = false;
-                    if (localAdminSids != null)
+                    if (localAdminSids == null)
                     {
-                        foreach (SecurityIdentifier sid in localAdminSids)
+                        ApplicationLog.WriteEvent(
+                            string.Format("Unable to inspect the Administrators group while removing {0}; keeping the user tracked.", userSid),
+                            EventID.UserRemovedFromAdminsFailure,
+                            System.Diagnostics.EventLogEntryType.Error);
+                        return false;
+                    }
+
+                    bool inGroup = false;
+                    foreach (SecurityIdentifier sid in localAdminSids)
+                    {
+                        if ((sid != null) && sid.Equals(userSid))
                         {
-                            if ((sid != null) && sid.Equals(userSid))
-                            {
-                                inGroup = true;
-                                break;
-                            }
+                            inGroup = true;
+                            break;
                         }
                     }
 
@@ -481,6 +487,14 @@ namespace Sudolet
             if ((addedUserList.Length > 0) && (!string.IsNullOrEmpty(LocalAdminGroupName)))
             {
                 localAdminSids = GetLocalGroupMembers(LocalAdminGroupName);
+                if (localAdminSids == null)
+                {
+                    ApplicationLog.WriteEvent(
+                        "Unable to inspect the Administrators group while reconciling tracked users; skipping reconciliation.",
+                        EventID.DebugMessage,
+                        System.Diagnostics.EventLogEntryType.Error);
+                    return;
+                }
             }
 
             for (int i = 0; i < addedUserList.Length; i++)
@@ -816,33 +830,43 @@ namespace Sudolet
         /// </returns>
         private static SecurityIdentifier[] GetLocalGroupMembers(string GroupName)
         {
-            SecurityIdentifier[] returnValue = null;
             IntPtr buffer = IntPtr.Zero;
-            IntPtr Resume = IntPtr.Zero;
-
-            int val = NativeMethods.NetLocalGroupGetMembers(null, GroupName, 0, out buffer, -1, out int EntriesRead, out int TotalEntries, Resume);
+            IntPtr resume = IntPtr.Zero;
             try
             {
-                if (val == 0 && EntriesRead > 0)
+                int val = NativeMethods.NetLocalGroupGetMembers(null, GroupName, 0, out buffer, -1, out int entriesRead, out int totalEntries, resume);
+                if (val != 0)
                 {
-                    returnValue = new SecurityIdentifier[EntriesRead];
-                    NativeMethods.LOCALGROUP_MEMBERS_INFO_0[] Members = new NativeMethods.LOCALGROUP_MEMBERS_INFO_0[EntriesRead];
-                    IntPtr iter = buffer;
-                    for (int i = 0; i < EntriesRead; i++)
+                    return null;
+                }
+
+                if (entriesRead <= 0)
+                {
+                    return Array.Empty<SecurityIdentifier>();
+                }
+
+                SecurityIdentifier[] returnValue = new SecurityIdentifier[entriesRead];
+                NativeMethods.LOCALGROUP_MEMBERS_INFO_0[] members = new NativeMethods.LOCALGROUP_MEMBERS_INFO_0[entriesRead];
+                IntPtr iter = buffer;
+                for (int i = 0; i < entriesRead; i++)
+                {
+                    members[i] = (NativeMethods.LOCALGROUP_MEMBERS_INFO_0)System.Runtime.InteropServices.Marshal.PtrToStructure(iter, typeof(NativeMethods.LOCALGROUP_MEMBERS_INFO_0));
+                    iter = (IntPtr)((long)iter + System.Runtime.InteropServices.Marshal.SizeOf(typeof(NativeMethods.LOCALGROUP_MEMBERS_INFO_0)));
+                    if (members[i].lgrmi0_sid != IntPtr.Zero)
                     {
-                        Members[i] = (NativeMethods.LOCALGROUP_MEMBERS_INFO_0)System.Runtime.InteropServices.Marshal.PtrToStructure(iter, typeof(NativeMethods.LOCALGROUP_MEMBERS_INFO_0));
-                        iter = (IntPtr)((long)iter + System.Runtime.InteropServices.Marshal.SizeOf(typeof(NativeMethods.LOCALGROUP_MEMBERS_INFO_0)));
-                        if (Members[i].lgrmi0_sid != IntPtr.Zero)
-                        {
-                            SecurityIdentifier sid = new SecurityIdentifier(Members[i].lgrmi0_sid);
-                            returnValue[i] = sid;
-                        }
-                        else
-                        {
-                            returnValue[i] = null;
-                        }
+                        returnValue[i] = new SecurityIdentifier(members[i].lgrmi0_sid);
+                    }
+                    else
+                    {
+                        returnValue[i] = null;
                     }
                 }
+
+                return returnValue;
+            }
+            catch (Exception)
+            {
+                return null;
             }
             finally
             {
@@ -851,7 +875,6 @@ namespace Sudolet
                     NativeMethods.NetApiBufferFree(buffer);
                 }
             }
-            return returnValue;
         }
 
         /// <summary>
