@@ -18,11 +18,24 @@ namespace Sudolet
     /// </summary>
     public class AdminGroupManipulator
     {
-        public void AddUserToAdministratorsGroup(UserIdentitySnapshot userIdentity, string remoteAddress = null)
+        public ElevationStatus AddUserToAdministratorsGroup(UserIdentitySnapshot userIdentity, string reason, string remoteAddress = null)
         {
             if (userIdentity == null)
             {
-                return;
+                return ElevationStatus.Failed;
+            }
+
+            if (!IsReasonAcceptable(reason))
+            {
+                return ElevationStatus.ReasonRequired;
+            }
+
+            if (!string.IsNullOrWhiteSpace(reason))
+            {
+                ApplicationLog.WriteEvent(
+                    string.Format("The user provided the following reason for administrator rights: {0}", reason.Trim()),
+                    EventID.ReasonProvidedByUser,
+                    EventLogEntryType.Information);
             }
 
             if (!string.IsNullOrEmpty(remoteAddress))
@@ -34,15 +47,67 @@ namespace Sudolet
             }
 
             int timeoutMinutes = GetTimeoutForUser(userIdentity);
-            DateTime expirationTime = DateTime.Now.AddMinutes(timeoutMinutes);
-            LocalAdministratorGroup.AddUser(userIdentity, expirationTime, remoteAddress);
+            DateTime expirationTime = DateTime.UtcNow.AddMinutes(timeoutMinutes);
+            return LocalAdministratorGroup.AddUser(userIdentity, expirationTime, remoteAddress);
         }
 
-        public void RemoveUserFromAdministratorsGroup(UserIdentitySnapshot userIdentity, RemovalReason reason)
+        private static bool IsReasonAcceptable(string reason)
         {
-            if (userIdentity != null)
+            ReasonPrompt prompt = Settings.PromptForReason;
+            if (prompt == ReasonPrompt.None)
             {
-                LocalAdministratorGroup.RemoveUser(userIdentity.UserSid, reason);
+                return true;
+            }
+
+            string trimmed = (reason ?? string.Empty).Trim();
+            if (trimmed.Length == 0)
+            {
+                return prompt != ReasonPrompt.Required;
+            }
+
+            int maximumLength = Settings.MaximumReasonLength;
+            if (trimmed.Length > maximumLength)
+            {
+                return false;
+            }
+
+            if (Settings.AllowFreeTextReason)
+            {
+                return true;
+            }
+
+            string[] canned = Settings.CannedReasons;
+            if (canned == null || canned.Length == 0)
+            {
+                return false;
+            }
+
+            foreach (string option in canned)
+            {
+                if (string.Equals((option ?? string.Empty).Trim(), trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public bool RemoveUserFromAdministratorsGroup(UserIdentitySnapshot userIdentity, RemovalReason reason)
+        {
+            if (userIdentity == null)
+            {
+                return false;
+            }
+
+            lock (EncryptedSettings.SyncRoot)
+            {
+                if (!this.UserIsInList(userIdentity))
+                {
+                    return false;
+                }
+
+                return LocalAdministratorGroup.RemoveUser(userIdentity.UserSid, reason);
             }
         }
 
@@ -53,8 +118,11 @@ namespace Sudolet
                 return false;
             }
 
-            EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-            return encryptedSettings.ContainsSID(userIdentity.UserSid);
+            lock (EncryptedSettings.SyncRoot)
+            {
+                EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                return encryptedSettings.ContainsSID(userIdentity.UserSid);
+            }
         }
 
         public bool UserSessionIsInList(int sessionID)
@@ -65,8 +133,11 @@ namespace Sudolet
                 return false;
             }
 
-            EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-            return encryptedSettings.ContainsSID(sid);
+            lock (EncryptedSettings.SyncRoot)
+            {
+                EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                return encryptedSettings.ContainsSID(sid);
+            }
         }
 
         public bool UserIsAuthorizedLocally(UserIdentitySnapshot userIdentity)
@@ -100,7 +171,7 @@ namespace Sudolet
 
             foreach (SecurityIdentifier sid in userIdentity.GroupSids)
             {
-                if (overrides.ContainsKey(sid.Value))
+                if ((sid != null) && overrides.ContainsKey(sid.Value))
                 {
                     int overrideMinutes;
                     if (int.TryParse(overrides[sid.Value], out overrideMinutes))

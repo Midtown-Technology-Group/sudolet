@@ -31,6 +31,7 @@ namespace Sudolet
     using System.ServiceProcess;
     using System.Threading.Tasks;
     using System.Security.Cryptography;
+    using System.Threading;
 
     /// <summary>
     /// This class is the Windows Service, which does privileged work
@@ -54,6 +55,11 @@ namespace Sudolet
 
         private readonly static Queue<ElevatedProcessInformation> elevatedProcessList = new Queue<ElevatedProcessInformation>();
 
+        private static readonly object processListLock = new object();
+        private readonly object pipeServerLock = new object();
+        private CancellationTokenSource pipeStartCancellation;
+        private volatile bool stopping;
+
 
 
 
@@ -70,11 +76,12 @@ namespace Sudolet
 
             this.EventLog.Source = "Sudolet";
             this.AutoLog = false;
+            this.CanShutdown = true;
 
             this.removalTimer = new System.Timers.Timer()
             {
                 Interval = 10000,   // Raise the Elapsed event every ten seconds.
-                AutoReset = true    // Raise the Elapsed event repeatedly.
+                AutoReset = false   // Restart in finally after each tick to avoid overlap.
             };
             this.removalTimer.Elapsed += RemovalTimerElapsed;
         }
@@ -147,7 +154,13 @@ namespace Sudolet
 
                     if (processShouldBeLogged)
                     {
-                        elevatedProcessList.Enqueue(elevatedProcess);
+                        lock (processListLock)
+                        {
+                            if (elevatedProcessList.Count < 1024)
+                            {
+                                elevatedProcessList.Enqueue(elevatedProcess);
+                            }
+                        }
                     }
                 }
             }
@@ -172,7 +185,13 @@ namespace Sudolet
                     startedProcess.UserSIDString = sid.Value;
                 }
 
-                processList.Add(startedProcess);
+                lock (processListLock)
+                {
+                    if (processList.Count < 16384)
+                    {
+                        processList.Add(startedProcess);
+                    }
+                }
             }
         }
 
@@ -192,115 +211,145 @@ namespace Sudolet
             int MB_ICONINFORMATION = 0x00000040;
             int MB_DEFBUTTON2 = 0x00000100;
 
-            EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-
-            User[] expiredUsers = encryptedSettings.GetExpiredUsers();
-
-            if (expiredUsers != null)
+            try
             {
-                foreach (User prin in expiredUsers)
+                lock (EncryptedSettings.SyncRoot)
                 {
-                    // Get a WindowsIdentity object for the user matching the added user SID.
-                    WindowsIdentity sessionIdentity = null;
-                    WindowsIdentity userIdentity = null;
-                    int response;
-                    int sendToSessionId = 0;
-                    bool performRemoval = true;
-                    int[] currentSessionIds = LsaLogonSessions.LogonSessions.GetLoggedOnUserSessionIds();
-                    if (currentSessionIds != null)
+                    EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                    User[] expiredUsers = encryptedSettings.GetExpiredUsers();
+
+                    if (expiredUsers != null)
                     {
-                        foreach (int sessionId in currentSessionIds)
+                        foreach (User prin in expiredUsers)
                         {
-                            if (LsaLogonSessions.LogonSessions.GetSidForSessionId(sessionId) == prin.Sid)
+                            UserIdentitySnapshot userSnapshot = null;
+                            int response = 0;
+                            int sendToSessionId = 0;
+                            bool performRemoval = true;
+                            int[] currentSessionIds = LsaLogonSessions.LogonSessions.GetLoggedOnUserSessionIds();
+                            if (currentSessionIds != null)
                             {
-                                sendToSessionId = sessionId;
+                                foreach (int sessionId in currentSessionIds)
+                                {
+                                    SecurityIdentifier sessionSid = LsaLogonSessions.LogonSessions.GetSidForSessionId(sessionId);
+                                    if ((sessionSid != null) && sessionSid.Equals(prin.Sid))
+                                    {
+                                        sendToSessionId = sessionId;
+                                    }
+
+                                    using (WindowsIdentity sessionIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId))
+                                    {
+                                        if ((sessionIdentity != null) && (sessionIdentity.User != null) && sessionIdentity.User.Equals(prin.Sid))
+                                        {
+                                            userSnapshot = UserIdentitySnapshot.Capture(sessionIdentity);
+                                        }
+                                    }
+                                }
                             }
-                            sessionIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId);
-                            if ((sessionIdentity != null) && sessionIdentity.User == prin.Sid)
+
+                            if ((Settings.RenewalsAllowed > 0) && (prin.RenewalsUsed < Settings.RenewalsAllowed) && (sendToSessionId > 0))
                             {
-                                userIdentity = sessionIdentity;
+                                // TODO: Might want something other than a hard 30 seconds here.
+                                int returnValue = LsaLogonSessions.LogonSessions.SendMessageToSession(sendToSessionId, Properties.Resources.RenewalAllowed, (MB_YESNO + MB_ICONINFORMATION + MB_DEFBUTTON2), 30, out response);
+                                switch (response)
+                                {
+                                    case ID_YES:
+                                        int timeoutMinutes = AdminGroupManipulator.GetTimeoutForUser(userSnapshot);
+                                        encryptedSettings.AddedUsers[prin.Sid].ExpirationTime = DateTime.UtcNow.AddMinutes(timeoutMinutes);
+                                        encryptedSettings.AddedUsers[prin.Sid].RenewalsUsed++;
+                                        encryptedSettings.Save();
+                                        performRemoval = false;
+                                        break;
+                                }
+                            }
+
+                            if (performRemoval)
+                            {
+                                LocalAdministratorGroup.RemoveUser(prin.Sid, RemovalReason.Timeout);
+
+                                if ((Settings.EndRemoteSessionsUponExpiration) && (!string.IsNullOrEmpty(prin.RemoteAddress)))
+                                {
+                                    string userName = prin.Name;
+                                    while (userName.LastIndexOf("\\") >= 0)
+                                    {
+                                        userName = userName.Substring(userName.LastIndexOf("\\") + 1);
+                                    }
+
+                                    // TODO: Log this return code if it's not a success?
+                                    int returnCode = 0;
+                                    if (!string.IsNullOrEmpty(userName))
+                                    {
+                                        returnCode = LocalAdministratorGroup.EndNetworkSession(string.Format(@"\\{0}", prin.RemoteAddress), userName);
+                                    }
+                                }
                             }
                         }
                     }
 
-                    if ((Settings.RenewalsAllowed > 0) && (prin.RenewalsUsed < Settings.RenewalsAllowed))
-                    {
-                        // TODO: Might want something other than a hard 30 seconds here.
-                        int returnValue = LsaLogonSessions.LogonSessions.SendMessageToSession(sendToSessionId, Properties.Resources.RenewalAllowed, (MB_YESNO + MB_ICONINFORMATION + MB_DEFBUTTON2), 30, out response);
-                        switch (response)
-                        {
-                            case ID_YES:
-                                int timeoutMinutes = AdminGroupManipulator.GetTimeoutForUser(userIdentity);
-                                encryptedSettings.AddedUsers[prin.Sid].ExpirationTime = DateTime.Now.AddMinutes(timeoutMinutes);
-                                encryptedSettings.AddedUsers[prin.Sid].RenewalsUsed++;
-                                encryptedSettings.Save();
-                                performRemoval = false;
-                                break;
-                        }
-                    }
+                    LocalAdministratorGroup.ValidateAllAddedUsers();
+                }
 
-                    if (performRemoval)
-                    {
-                        LocalAdministratorGroup.RemoveUser(prin.Sid, RemovalReason.Timeout);
-
-                        if ((Settings.EndRemoteSessionsUponExpiration) && (!string.IsNullOrEmpty(prin.RemoteAddress)))
-                        {
-                            string userName = prin.Name;
-                            while (userName.LastIndexOf("\\") >= 0)
-                            {
-                                userName = userName.Substring(userName.LastIndexOf("\\") + 1);
-                            }
-
-                            // TODO: Log this return code if it's not a success?
-                            int returnCode = 0;
-                            if (!string.IsNullOrEmpty(userName))
-                            {
-                                returnCode = LocalAdministratorGroup.EndNetworkSession(string.Format(@"\\{0}", prin.RemoteAddress), userName);
-                            }
-                        }
-                    }
+                if (Settings.LogElevatedProcesses != ElevatedProcessLogging.Never)
+                {
+                    if (this.processWatchSession == null) { StartTracing(); }
+                    if (this.processWatchSession != null) { LogProcesses(); }
                 }
             }
-
-            LocalAdministratorGroup.ValidateAllAddedUsers();
-
-            if (Settings.LogElevatedProcesses != ElevatedProcessLogging.Never)
+            catch (Exception exception)
             {
-                if (this.processWatchSession == null) { StartTracing(); }
-                if (this.processWatchSession != null) { LogProcesses(); }
+                ApplicationLog.WriteEvent(
+                    string.Format("Administrator-rights maintenance failed: {0}: {1}", exception.GetType().Name, exception.Message),
+                    EventID.DebugMessage,
+                    System.Diagnostics.EventLogEntryType.Error);
+            }
+            finally
+            {
+                if (!this.stopping)
+                {
+                    try
+                    {
+                        this.removalTimer.Start();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                }
             }
         }
 
 
         private void LogProcesses()
         {
-            processList.RemoveAll(pi => DateTime.Now.Subtract(pi.CreateTime).TotalMinutes > 2);
-
-            bool itemDequeued = false;
-            do
+            lock (processListLock)
             {
-                itemDequeued = false;
-                if (elevatedProcessList.Count > 0)
-                {
-                    ElevatedProcessInformation nextProcess = elevatedProcessList.Peek();
-                    if (DateTime.Now.Subtract(nextProcess.CreateTime).TotalSeconds >= 60)
-                    {
-                        // TODO: Process has been in the queue longer than 60 seconds. Log that it could not be matched, and move on.
-                        elevatedProcessList.Dequeue();
-                        itemDequeued = true;
-                    }
-                    else
-                    {
-                        nextProcess = elevatedProcessList.Dequeue();
-                        itemDequeued = true;
+                processList.RemoveAll(pi => DateTime.Now.Subtract(pi.CreateTime).TotalMinutes > 2);
 
-                        processList.FindAll(p => (p.ProcessID == nextProcess.ProcessID) && (p.SessionID == nextProcess.SessionID)).ForEach(action =>
+                bool itemDequeued = false;
+                do
+                {
+                    itemDequeued = false;
+                    if (elevatedProcessList.Count > 0)
+                    {
+                        ElevatedProcessInformation nextProcess = elevatedProcessList.Peek();
+                        if (DateTime.Now.Subtract(nextProcess.CreateTime).TotalSeconds >= 60)
                         {
-                            LoggingProvider.Log.ElevatedProcessDetected(nextProcess.ElevationType, action);
-                        });
+                            // TODO: Process has been in the queue longer than 60 seconds. Log that it could not be matched, and move on.
+                            elevatedProcessList.Dequeue();
+                            itemDequeued = true;
+                        }
+                        else
+                        {
+                            nextProcess = elevatedProcessList.Dequeue();
+                            itemDequeued = true;
+
+                            processList.FindAll(p => (p.ProcessID == nextProcess.ProcessID) && (p.SessionID == nextProcess.SessionID)).ForEach(action =>
+                            {
+                                LoggingProvider.Log.ElevatedProcessDetected(nextProcess.ElevationType, action);
+                            });
+                        }
                     }
-                }
-            } while ((itemDequeued) && (elevatedProcessList.Count > 0));
+                } while ((itemDequeued) && (elevatedProcessList.Count > 0));
+            }
         }
 
 
@@ -309,12 +358,80 @@ namespace Sudolet
         /// </summary>
         private void OpenNamedPipeServer()
         {
-            if (this.namedPipeServer != null)
+            lock (this.pipeServerLock)
             {
-                this.namedPipeServer.Stop();
+                if (this.stopping)
+                {
+                    return;
+                }
+
+                if (this.namedPipeServer != null)
+                {
+                    this.namedPipeServer.Stop();
+                }
+                this.namedPipeServer = new AdminGroupPipeServer();
+                this.namedPipeServer.Start();
             }
-            this.namedPipeServer = new AdminGroupPipeServer();
-            this.namedPipeServer.Start();
+        }
+
+        private void StartPipeServerWithRetry()
+        {
+            this.pipeStartCancellation = new CancellationTokenSource();
+            CancellationToken token = this.pipeStartCancellation.Token;
+            Task.Run(async () =>
+            {
+                while (!token.IsCancellationRequested && !this.stopping)
+                {
+                    try
+                    {
+                        this.OpenNamedPipeServer();
+                        return;
+                    }
+                    catch (Exception exception)
+                    {
+                        ApplicationLog.WriteEvent(
+                            string.Format("Unable to start the named-pipe server; retrying in 5 seconds: {0}: {1}", exception.GetType().Name, exception.Message),
+                            EventID.DebugMessage,
+                            System.Diagnostics.EventLogEntryType.Warning);
+                    }
+
+                    try
+                    {
+                        await Task.Delay(5000, token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                }
+            });
+        }
+
+        private void StopPipeServer()
+        {
+            CancellationTokenSource cancellation = this.pipeStartCancellation;
+            this.pipeStartCancellation = null;
+            if (cancellation != null)
+            {
+                try
+                {
+                    cancellation.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                cancellation.Dispose();
+            }
+
+            lock (this.pipeServerLock)
+            {
+                if (this.namedPipeServer != null)
+                {
+                    this.namedPipeServer.Stop();
+                    this.namedPipeServer.Dispose();
+                    this.namedPipeServer = null;
+                }
+            }
         }
 
 
@@ -335,21 +452,49 @@ namespace Sudolet
             {
                 base.OnStart(args);
             }
-            catch (Exception) { };
+            catch (Exception)
+            {
+            }
 
-            // Create the Windows Event Log source for this application.
-            ApplicationLog.CreateSource();
+            this.stopping = false;
 
-            // Start the local named-pipe server.
-            this.OpenNamedPipeServer();
+            // Reconcile existing state and keep enforcement running even if the pipe cannot start yet.
+            EncryptedSettings.EnsureSecureStorage();
+            try
+            {
+                ApplicationLog.CreateSource();
+            }
+            catch (Exception exception)
+            {
+                ApplicationLog.WriteEvent(
+                    string.Format("Unable to create event source: {0}: {1}", exception.GetType().Name, exception.Message),
+                    EventID.DebugMessage,
+                    System.Diagnostics.EventLogEntryType.Warning);
+            }
+
+            try
+            {
+                lock (EncryptedSettings.SyncRoot)
+                {
+                    LocalAdministratorGroup.ValidateAllAddedUsers();
+                }
+            }
+            catch (Exception exception)
+            {
+                ApplicationLog.WriteEvent(
+                    string.Format("Startup user-list reconciliation failed: {0}: {1}", exception.GetType().Name, exception.Message),
+                    EventID.DebugMessage,
+                    System.Diagnostics.EventLogEntryType.Error);
+            }
+
+            this.removalTimer.Start();
 
             if ((Settings.LogElevatedProcesses != ElevatedProcessLogging.Never) && (this.processWatchSession == null))
             {
                 StartTracing();
             }
 
-            // Start the timer that watches for expired administrator rights.
-            this.removalTimer.Start();
+            this.StartPipeServerWithRetry();
         }
 
         private void StartTracing()
@@ -385,6 +530,10 @@ namespace Sudolet
                         {
                             ApplicationLog.WriteEvent(exxx.Message, EventID.DebugMessage, System.Diagnostics.EventLogEntryType.Error);
                         }
+                        finally
+                        {
+                            processWatchSession = null;
+                        }
                     }
                 },
                 TaskCreationOptions.LongRunning);
@@ -396,41 +545,81 @@ namespace Sudolet
         /// <remarks>
         /// Executes when a stop command is sent to the service by the Service Control Manager (SCM).
         /// </remarks>
-        protected override void OnStop()
+        private void RemoveTrackedUsers(RemovalReason reason)
         {
-            EncryptedSettings.RemoveOldUsersFile();
-
-            if (this.namedPipeServer != null)
+            try
             {
-                this.namedPipeServer.Stop();
-                this.namedPipeServer = null;
+                lock (EncryptedSettings.SyncRoot)
+                {
+                    EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                    SecurityIdentifier[] sids = encryptedSettings.AddedUserSIDs;
+                    for (int i = 0; i < sids.Length; i++)
+                    {
+                        LocalAdministratorGroup.RemoveUser(sids[i], reason);
+                    }
+                }
             }
-
-            this.removalTimer.Stop();
-
-            EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-            SecurityIdentifier[] sids = encryptedSettings.AddedUserSIDs;
-            for (int i = 0; i < sids.Length; i++)
+            catch (Exception exception)
             {
-                LocalAdministratorGroup.RemoveUser(sids[i], RemovalReason.ServiceStopped);
+                ApplicationLog.WriteEvent(
+                    string.Format("Unable to remove tracked administrator rights ({0}): {1}: {2}", reason, exception.GetType().Name, exception.Message),
+                    EventID.UserRemovedFromAdminsFailure,
+                    System.Diagnostics.EventLogEntryType.Error);
             }
+        }
 
-            if (processWatchSession != null)
+        private void StopProcessWatch()
+        {
+            TraceEventSession session = this.processWatchSession;
+            this.processWatchSession = null;
+            if (session != null)
             {
                 try
                 {
-                    processWatchSession.Dispose();
+                    session.Dispose();
                 }
-                catch (Exception e)
+                catch (Exception exception)
                 {
-                    // TODO: i18n.
-                    ApplicationLog.WriteEvent(string.Format("{0} exception while stopping process watcher. Message: {1}", e.GetType().Name, e.Message), EventID.DebugMessage, System.Diagnostics.EventLogEntryType.Error);
+                    ApplicationLog.WriteEvent(
+                        string.Format("{0} exception while stopping process watcher. Message: {1}", exception.GetType().Name, exception.Message),
+                        EventID.DebugMessage,
+                        System.Diagnostics.EventLogEntryType.Error);
                 }
             }
+        }
 
+        protected override void OnStop()
+        {
+            this.stopping = true;
+            this.removalTimer.Stop();
+            this.StopPipeServer();
+
+            try
+            {
+                EncryptedSettings.RemoveOldUsersFile();
+            }
+            catch (Exception exception)
+            {
+                ApplicationLog.WriteEvent(
+                    string.Format("Unable to remove legacy user list: {0}: {1}", exception.GetType().Name, exception.Message),
+                    EventID.DebugMessage,
+                    System.Diagnostics.EventLogEntryType.Warning);
+            }
+
+            this.RemoveTrackedUsers(RemovalReason.ServiceStopped);
+            this.StopProcessWatch();
             base.OnStop();
         }
 
+        protected override void OnShutdown()
+        {
+            this.stopping = true;
+            this.removalTimer.Stop();
+            this.StopPipeServer();
+            this.RemoveTrackedUsers(RemovalReason.ServiceStopped);
+            this.StopProcessWatch();
+            base.OnShutdown();
+        }
 
         /// <summary>
         /// Executes when a change event is received from a Terminal Server session.
@@ -445,41 +634,44 @@ namespace Sudolet
                 // The user has logged off from a session, either locally or remotely.
                 case SessionChangeReason.SessionLogoff:
 
-                    EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-                    System.Collections.Generic.List<SecurityIdentifier> sidsToRemove = new System.Collections.Generic.List<SecurityIdentifier>(encryptedSettings.AddedUserSIDs);
-
-                    int[] sessionIds = LsaLogonSessions.LogonSessions.GetLoggedOnUserSessionIds();
-
-                    // For any user that is still logged on, remove their SID from the list of
-                    // SIDs to be removed from Administrators. That is, let the users who are still
-                    // logged on stay in the Administrators group.
-                    if (sessionIds != null)
+                    lock (EncryptedSettings.SyncRoot)
                     {
-                        foreach (int id in sessionIds)
+                        EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                        System.Collections.Generic.List<SecurityIdentifier> sidsToRemove = new System.Collections.Generic.List<SecurityIdentifier>(encryptedSettings.AddedUserSIDs);
+
+                        int[] sessionIds = LsaLogonSessions.LogonSessions.GetLoggedOnUserSessionIds();
+
+                        // For any user that is still logged on, remove their SID from the list of
+                        // SIDs to be removed from Administrators. That is, let the users who are still
+                        // logged on stay in the Administrators group.
+                        if (sessionIds != null)
                         {
-                            SecurityIdentifier sid = LsaLogonSessions.LogonSessions.GetSidForSessionId(id);
-                            if (sid != null)
+                            foreach (int id in sessionIds)
                             {
-                                if (sidsToRemove.Contains(sid))
+                                SecurityIdentifier sid = LsaLogonSessions.LogonSessions.GetSidForSessionId(id);
+                                if (sid != null)
                                 {
-                                    sidsToRemove.Remove(sid);
+                                    if (sidsToRemove.Contains(sid))
+                                    {
+                                        sidsToRemove.Remove(sid);
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    // Process the list of SIDs to be removed from Administrators.
-                    for (int i = 0; i < sidsToRemove.Count; i++)
-                    {
-                        if (
-                            // If the user is not remote.
-                            (!(encryptedSettings.ContainsSID(sidsToRemove[i]) && encryptedSettings.IsRemote(sidsToRemove[i])))
-                            &&
-                            // If admin rights are to be removed on logoff, or the user's rights do not expire.
-                            (Settings.RemoveAdminRightsOnLogout || !encryptedSettings.GetExpirationTime(sidsToRemove[i]).HasValue)
-                            )
+                        // Process the list of SIDs to be removed from Administrators.
+                        for (int i = 0; i < sidsToRemove.Count; i++)
                         {
-                            LocalAdministratorGroup.RemoveUser(sidsToRemove[i], RemovalReason.UserLogoff);
+                            if (
+                                // If the user is not remote.
+                                (!(encryptedSettings.ContainsSID(sidsToRemove[i]) && encryptedSettings.IsRemote(sidsToRemove[i])))
+                                &&
+                                // If admin rights are to be removed on logoff, or the user's rights do not expire.
+                                (Settings.RemoveAdminRightsOnLogout || !encryptedSettings.GetExpirationTime(sidsToRemove[i]).HasValue)
+                                )
+                            {
+                                LocalAdministratorGroup.RemoveUser(sidsToRemove[i], RemovalReason.UserLogoff);
+                            }
                         }
                     }
 
@@ -498,27 +690,24 @@ namespace Sudolet
                 case SessionChangeReason.SessionLogon:
 
 
-                    WindowsIdentity userIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(changeDescription.SessionId);
-
-#if DEBUG
-                    // ApplicationLog.WriteEvent(string.Format("Session Logon : {0}", userIdentity.Name), EventID.DebugMessage, System.Diagnostics.EventLogEntryType.Information);
-#endif
-
-                    if (null != userIdentity)
+                    using (WindowsIdentity userIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(changeDescription.SessionId))
                     {
-                        // If the user is in the automatic add list, then add them to the Administrators group.
-                        if (
-                            (Settings.AutomaticAddAllowed != null) &&
-                            (Settings.AutomaticAddAllowed.Length > 0) &&
-                            (Settings.UserIsAuthorizedForAutomatic(userIdentity))
-                           )
+                        if (null != userIdentity)
                         {
-                            LocalAdministratorGroup.AddUser(userIdentity, null, null);
+                            // If the user is in the automatic add list, then add them to the Administrators group.
+                            if (
+                                (Settings.AutomaticAddAllowed != null) &&
+                                (Settings.AutomaticAddAllowed.Length > 0) &&
+                                (Settings.UserIsAuthorizedForAutomatic(userIdentity))
+                               )
+                            {
+                                LocalAdministratorGroup.AddUser(userIdentity, null, null);
+                            }
                         }
-                    }
-                    else
-                    {
-                        ApplicationLog.WriteEvent(Properties.Resources.UserIdentifyIsNull, EventID.DebugMessage, System.Diagnostics.EventLogEntryType.Warning);
+                        else
+                        {
+                            ApplicationLog.WriteEvent(Properties.Resources.UserIdentifyIsNull, EventID.DebugMessage, System.Diagnostics.EventLogEntryType.Warning);
+                        }
                     }
 
                     break;

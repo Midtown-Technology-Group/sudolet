@@ -13,9 +13,9 @@ namespace Sudolet
     /// </summary>
     public interface IAdminGroup
     {
-        void AddUserToAdministratorsGroup();
+        ElevationStatus AddUserToAdministratorsGroup(string reason);
 
-        void RemoveUserFromAdministratorsGroup(RemovalReason reason);
+        bool RemoveUserFromAdministratorsGroup(RemovalReason reason);
 
         bool UserIsInList();
 

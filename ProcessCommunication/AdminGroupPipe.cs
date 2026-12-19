@@ -30,6 +30,8 @@ namespace Sudolet
         public string Method { get; set; }
 
         public int? Reason { get; set; }
+
+        public string ReasonText { get; set; }
     }
 
     internal sealed class PipeResponse
@@ -39,6 +41,8 @@ namespace Sudolet
         public bool Ok { get; set; }
 
         public bool Result { get; set; }
+
+        public int? Status { get; set; }
 
         public string ErrorCode { get; set; }
     }
@@ -170,7 +174,10 @@ namespace Sudolet
                 PipeAccessRights.ReadData |
                 PipeAccessRights.WriteData |
                 PipeAccessRights.ReadAttributes |
+                PipeAccessRights.ReadPermissions |
                 PipeAccessRights.Synchronize;
+
+            security.SetOwner(system);
 
             security.AddAccessRule(new PipeAccessRule(system, PipeAccessRights.FullControl, AccessControlType.Allow));
             security.AddAccessRule(new PipeAccessRule(admins, PipeAccessRights.FullControl, AccessControlType.Allow));
@@ -365,9 +372,13 @@ namespace Sudolet
                                 {
                                     response.ErrorCode = "interactive_local_logon_required";
                                 }
+                                else if (snapshot.IsRestricted)
+                                {
+                                    response.ErrorCode = "restricted_token";
+                                }
                                 else
                                 {
-                                    response.Result = this.Dispatch(request, snapshot);
+                                    this.Dispatch(request, snapshot, response);
                                     response.Ok = true;
                                 }
                             }
@@ -381,6 +392,10 @@ namespace Sudolet
                 catch (JsonException)
                 {
                     response.ErrorCode = "invalid_request";
+                }
+                catch (SudoletPipeException exception)
+                {
+                    response.ErrorCode = exception.ErrorCode;
                 }
                 catch (InvalidDataException exception)
                 {
@@ -439,26 +454,30 @@ namespace Sudolet
             }
         }
 
-        private bool Dispatch(PipeRequest request, UserIdentitySnapshot identity)
+        private void Dispatch(PipeRequest request, UserIdentitySnapshot identity, PipeResponse response)
         {
             switch (request.Method)
             {
                 case "AddUserToAdministratorsGroup":
-                    this.manipulator.AddUserToAdministratorsGroup(identity, null);
-                    return true;
+                    ElevationStatus status = this.manipulator.AddUserToAdministratorsGroup(identity, request.ReasonText, null);
+                    response.Status = (int)status;
+                    response.Result = status == ElevationStatus.Granted;
+                    break;
                 case "RemoveUserFromAdministratorsGroup":
-                    if (!request.Reason.HasValue || !Enum.IsDefined(typeof(RemovalReason), request.Reason.Value))
+                    if (!request.Reason.HasValue || request.Reason.Value != (int)RemovalReason.UserRequest)
                     {
-                        throw new ArgumentException("invalid_reason");
+                        throw new SudoletPipeException("invalid_reason");
                     }
-                    this.manipulator.RemoveUserFromAdministratorsGroup(identity, (RemovalReason)request.Reason.Value);
-                    return true;
+                    response.Result = this.manipulator.RemoveUserFromAdministratorsGroup(identity, RemovalReason.UserRequest);
+                    break;
                 case "UserIsInList":
-                    return this.manipulator.UserIsInList(identity);
+                    response.Result = this.manipulator.UserIsInList(identity);
+                    break;
                 case "UserIsAuthorizedLocally":
-                    return this.manipulator.UserIsAuthorizedLocally(identity);
+                    response.Result = this.manipulator.UserIsAuthorizedLocally(identity);
+                    break;
                 default:
-                    throw new InvalidOperationException("unknown_method");
+                    throw new SudoletPipeException("unknown_method");
             }
         }
     }
@@ -469,85 +488,47 @@ namespace Sudolet
     public sealed class AdminGroupClient : IAdminGroup, IDisposable
     {
         private const int ConnectTimeoutMilliseconds = 3000;
+        private const int RequestTimeoutMilliseconds = 45000;
         private const int MaxResponseBytes = 4096;
-        private readonly string pipeName;
+        private static readonly PipeAccessRights ClientPipeAccess =
+            PipeAccessRights.ReadData |
+            PipeAccessRights.WriteData |
+            PipeAccessRights.ReadAttributes |
+            PipeAccessRights.ReadPermissions |
+            PipeAccessRights.Synchronize;
 
-        public AdminGroupClient(string pipeName = AdminGroupPipeServer.PipeName)
+        private readonly string pipeName;
+        private readonly IServerVerifier serverVerifier;
+
+        public AdminGroupClient(string pipeName = AdminGroupPipeServer.PipeName, IServerVerifier serverVerifier = null)
         {
             this.pipeName = pipeName;
+            this.serverVerifier = serverVerifier ?? new SystemPipeOwnerVerifier();
         }
 
-        public void AddUserToAdministratorsGroup()
+        public ElevationStatus AddUserToAdministratorsGroup(string reason)
         {
-            this.Call("AddUserToAdministratorsGroup", null);
+            PipeResponse response = this.Call("AddUserToAdministratorsGroup", null, reason);
+            return response.Status.HasValue ? (ElevationStatus)response.Status.Value : ElevationStatus.Failed;
         }
 
-        public void RemoveUserFromAdministratorsGroup(RemovalReason reason)
+        public bool RemoveUserFromAdministratorsGroup(RemovalReason reason)
         {
-            this.Call("RemoveUserFromAdministratorsGroup", (int)reason);
+            return this.Call("RemoveUserFromAdministratorsGroup", (int)reason).Result;
         }
 
         public bool UserIsInList()
         {
-            return this.Call("UserIsInList", null);
+            return this.Call("UserIsInList", null).Result;
         }
 
         public bool UserIsAuthorizedLocally()
         {
-            return this.Call("UserIsAuthorizedLocally", null);
+            return this.Call("UserIsAuthorizedLocally", null).Result;
         }
 
         public void Dispose()
         {
-        }
-
-        private const uint ProcessQueryLimitedInformation = 0x1000;
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetNamedPipeServerProcessId(IntPtr hNamedPipe, out uint serverProcessId);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
-
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        private static extern bool QueryFullProcessImageName(IntPtr processHandle, uint flags, StringBuilder executableName, ref uint size);
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CloseHandle(IntPtr handle);
-
-        private static void VerifyServerProcess(NamedPipeClientStream pipe)
-        {
-            uint serverPid;
-            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out serverPid) || serverPid == 0)
-            {
-                throw new IOException("Unable to verify the Sudolet service process.");
-            }
-
-            IntPtr processHandle = OpenProcess(ProcessQueryLimitedInformation, false, serverPid);
-            if (processHandle == IntPtr.Zero)
-            {
-                throw new IOException("Unable to open the Sudolet service process for verification.");
-            }
-
-            try
-            {
-                StringBuilder imagePath = new StringBuilder(1024);
-                uint size = (uint)imagePath.Capacity;
-                if (!QueryFullProcessImageName(processHandle, 0, imagePath, ref size))
-                {
-                    throw new IOException("Unable to verify the Sudolet service executable path.");
-                }
-
-                string expectedPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "SudoletService.exe"));
-                if (!string.Equals(Path.GetFullPath(imagePath.ToString()), expectedPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new IOException("The named pipe is not owned by SudoletService.");
-                }
-            }
-            finally
-            {
-                CloseHandle(processHandle);
-            }
         }
 
         private static async Task<string> ReadBoundedResponseAsync(Stream stream, int maxBytes, CancellationToken token)
@@ -586,29 +567,31 @@ namespace Sudolet
             }
         }
 
-        private bool Call(string method, int? argument)
+        private PipeResponse Call(string method, int? argument, string reasonText = null)
         {
             using (NamedPipeClientStream pipe = new NamedPipeClientStream(
                 ".",
                 this.pipeName,
-                PipeDirection.InOut,
-                PipeOptions.None,
-                TokenImpersonationLevel.Impersonation))
+                ClientPipeAccess,
+                PipeOptions.Asynchronous,
+                TokenImpersonationLevel.Impersonation,
+                HandleInheritability.None))
             {
                 pipe.Connect(ConnectTimeoutMilliseconds);
-                VerifyServerProcess(pipe);
+                this.serverVerifier.Verify(pipe);
 
-                using (CancellationTokenSource timeout = new CancellationTokenSource(ConnectTimeoutMilliseconds))
+                using (CancellationTokenSource timeout = new CancellationTokenSource(RequestTimeoutMilliseconds))
                 {
                     PipeRequest request = new PipeRequest
                     {
                         V = 1,
                         Method = method,
                         Reason = argument,
+                        ReasonText = reasonText,
                     };
                     byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request, PipeJsonContext.Default.PipeRequest) + "\n");
-                    pipe.Write(payload, 0, payload.Length);
-                    pipe.Flush();
+                    pipe.WriteAsync(payload.AsMemory(0, payload.Length), timeout.Token).AsTask().GetAwaiter().GetResult();
+                    pipe.FlushAsync(timeout.Token).GetAwaiter().GetResult();
 
                     string line = ReadBoundedResponseAsync(pipe, MaxResponseBytes, timeout.Token).GetAwaiter().GetResult();
                     PipeResponse response = JsonSerializer.Deserialize(line, PipeJsonContext.Default.PipeResponse);
@@ -622,7 +605,7 @@ namespace Sudolet
                         throw new SudoletPipeException(response.ErrorCode ?? "unknown_error");
                     }
 
-                    return response.Result;
+                    return response;
                 }
             }
         }

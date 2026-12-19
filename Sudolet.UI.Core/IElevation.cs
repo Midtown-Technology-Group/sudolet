@@ -11,9 +11,9 @@ namespace Sudolet.UI.Core
 
         Task<bool> UserIsAuthorizedLocallyAsync(CancellationToken cancellationToken = default);
 
-        Task AddUserToAdministratorsGroupAsync(CancellationToken cancellationToken = default);
+        Task<ElevationStatus> AddUserToAdministratorsGroupAsync(string reason, CancellationToken cancellationToken = default);
 
-        Task RemoveUserFromAdministratorsGroupAsync(RemovalReason reason, CancellationToken cancellationToken = default);
+        Task<bool> RemoveUserFromAdministratorsGroupAsync(RemovalReason reason, CancellationToken cancellationToken = default);
     }
 
     public interface IElevationSettings

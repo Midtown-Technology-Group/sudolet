@@ -34,24 +34,24 @@ namespace Sudolet.UI
             }, cancellationToken);
         }
 
-        public Task AddUserToAdministratorsGroupAsync(CancellationToken cancellationToken = default)
+        public Task<ElevationStatus> AddUserToAdministratorsGroupAsync(string reason, CancellationToken cancellationToken = default)
         {
             return Task.Run(() =>
             {
                 using (AdminGroupClient client = new AdminGroupClient())
                 {
-                    client.AddUserToAdministratorsGroup();
+                    return client.AddUserToAdministratorsGroup(reason);
                 }
             }, cancellationToken);
         }
 
-        public Task RemoveUserFromAdministratorsGroupAsync(RemovalReason reason, CancellationToken cancellationToken = default)
+        public Task<bool> RemoveUserFromAdministratorsGroupAsync(RemovalReason reason, CancellationToken cancellationToken = default)
         {
             return Task.Run(() =>
             {
                 using (AdminGroupClient client = new AdminGroupClient())
                 {
-                    client.RemoveUserFromAdministratorsGroup(reason);
+                    return client.RemoveUserFromAdministratorsGroup(reason);
                 }
             }, cancellationToken);
         }
@@ -113,12 +113,7 @@ namespace Sudolet.UI
             bool? accepted = dialog.ShowDialog();
             if (accepted == true)
             {
-                string reason = dialog.Reason;
-                ApplicationLog.WriteEvent(
-                    string.Format("The user provided the following reason for administrator rights: {0}", reason),
-                    EventID.ReasonProvidedByUser,
-                    EventLogEntryType.Information);
-                return Task.FromResult<string?>(reason);
+                return Task.FromResult<string?>(dialog.Reason);
             }
 
             return Task.FromResult<string?>(null);

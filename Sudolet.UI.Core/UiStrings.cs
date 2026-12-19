@@ -17,6 +17,8 @@ namespace Sudolet.UI.Core
         public const string Granting = "Granting administrator rights...";
         public const string Removing = "Removing administrator rights...";
         public const string GrantFailed = "Unable to grant administrator rights.";
+        public const string AlreadyAdmin = "You already have administrator rights on this device.";
+        public const string ElevationDenied = "Your account is not authorized to request administrator rights on this device.";
         public const string RemoveFailed = "Unable to remove administrator rights.";
         public const string ServiceUnavailable = "The Sudolet service is unavailable. Contact IT.";
         public const string AuthenticationCancelled = "Authentication was cancelled.";

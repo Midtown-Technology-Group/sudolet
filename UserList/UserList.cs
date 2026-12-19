@@ -111,7 +111,7 @@ namespace Sudolet
         /// </returns>
         internal User[] GetExpiredUsers()
         {
-            return this.Where(p => (p.ExpirationTime.HasValue && (p.ExpirationTime <= DateTime.Now))).ToArray<User>();
+            return this.Where(p => (p.ExpirationTime.HasValue && (p.ExpirationTime <= DateTime.UtcNow))).ToArray<User>();
         }
 
         /// <summary>

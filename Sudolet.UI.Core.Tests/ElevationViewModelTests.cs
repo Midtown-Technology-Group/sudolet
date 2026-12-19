@@ -66,6 +66,7 @@ namespace Sudolet.UI.Core.Tests
             await vm.GrantCommand.ExecuteAsync(null);
 
             Assert.Equal("Install printer driver", prompts.LastReason);
+            Assert.Equal("Install printer driver", client.LastAddReason);
             Assert.True(client.AddCalled);
             Assert.True(vm.IsAdministrator);
             Assert.True(client.InList);
@@ -182,6 +183,66 @@ namespace Sudolet.UI.Core.Tests
             Assert.Equal(0, removedEvents);
         }
 
+        [Fact]
+        public async Task Grant_denied_shows_policy_message_without_hiding()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false, AddStatus = ElevationStatus.Denied };
+            ElevationViewModel vm = Create(client, new FakeSettings());
+            await vm.InitializeAsync();
+            bool granted = false;
+            vm.AdministratorGranted += (sender, args) => granted = true;
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.False(granted);
+            Assert.False(vm.IsAdministrator);
+            Assert.True(vm.HasError);
+            Assert.Equal(UiStrings.ElevationDenied, vm.ErrorMessage);
+        }
+
+        [Fact]
+        public async Task Grant_already_admin_does_not_claim_tracked_rights()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false, AddStatus = ElevationStatus.AlreadyAdmin };
+            ElevationViewModel vm = Create(client, new FakeSettings());
+            await vm.InitializeAsync();
+            bool granted = false;
+            vm.AdministratorGranted += (sender, args) => granted = true;
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.False(granted);
+            Assert.False(vm.IsAdministrator);
+            Assert.Equal(UiStrings.AlreadyAdmin, vm.ErrorMessage);
+        }
+
+        [Fact]
+        public async Task Remove_failed_keeps_administrator_state()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = true, RemoveResult = false };
+            ElevationViewModel vm = Create(client, new FakeSettings());
+            await vm.InitializeAsync();
+
+            await vm.RemoveCommand.ExecuteAsync(null);
+
+            Assert.True(vm.IsAdministrator);
+            Assert.True(vm.HasError);
+            Assert.Equal(UiStrings.RemoveFailed, vm.ErrorMessage);
+        }
+
+        [Fact]
+        public async Task Grant_reason_rejected_by_service_shows_required_message()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false, AddStatus = ElevationStatus.ReasonRequired };
+            ElevationViewModel vm = Create(client, new FakeSettings { PromptForReason = ReasonPrompt.None });
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.False(vm.IsAdministrator);
+            Assert.Equal(UiStrings.ReasonRequired, vm.ErrorMessage);
+        }
+
         private static ElevationViewModel Create(FakeClient client, FakeSettings settings, FakePrompts? prompts = null)
         {
             return new ElevationViewModel(client, settings, prompts ?? new FakePrompts());
@@ -209,7 +270,13 @@ namespace Sudolet.UI.Core.Tests
                 return Task.FromResult(this.InList);
             }
 
-            public Task AddUserToAdministratorsGroupAsync(CancellationToken cancellationToken = default)
+            public ElevationStatus AddStatus { get; set; } = ElevationStatus.Granted;
+
+            public string? LastAddReason { get; private set; }
+
+            public bool RemoveResult { get; set; } = true;
+
+            public Task<ElevationStatus> AddUserToAdministratorsGroupAsync(string reason, CancellationToken cancellationToken = default)
             {
                 if (this.ThrowOnAdd != null)
                 {
@@ -217,15 +284,24 @@ namespace Sudolet.UI.Core.Tests
                 }
 
                 this.AddCalled = true;
-                this.InList = true;
-                return Task.CompletedTask;
+                this.LastAddReason = reason;
+                if (this.AddStatus == ElevationStatus.Granted)
+                {
+                    this.InList = true;
+                }
+
+                return Task.FromResult(this.AddStatus);
             }
 
-            public Task RemoveUserFromAdministratorsGroupAsync(RemovalReason reason, CancellationToken cancellationToken = default)
+            public Task<bool> RemoveUserFromAdministratorsGroupAsync(RemovalReason reason, CancellationToken cancellationToken = default)
             {
                 this.LastRemovalReason = reason;
-                this.InList = false;
-                return Task.CompletedTask;
+                if (this.RemoveResult)
+                {
+                    this.InList = false;
+                }
+
+                return Task.FromResult(this.RemoveResult);
             }
         }
 

@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Enumerations\Enumerations.csproj" />
+    <ProjectReference Include="..\LsaLogonSessions\LsaLogonSessions.csproj" />
   </ItemGroup>
 </Project>

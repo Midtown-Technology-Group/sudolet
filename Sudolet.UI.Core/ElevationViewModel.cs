@@ -134,11 +134,42 @@ namespace Sudolet.UI.Core
                 }
 
                 this.SetStatus(UiStrings.Granting, string.Empty);
-                await this.client.AddUserToAdministratorsGroupAsync(cancellationToken);
+                ElevationStatus status = await this.client.AddUserToAdministratorsGroupAsync(reason ?? string.Empty, cancellationToken);
+                if (status == ElevationStatus.ReasonRequired)
+                {
+                    this.ShowError(UiStrings.ReasonRequired);
+                    return;
+                }
+
+                if (status == ElevationStatus.Denied)
+                {
+                    this.ShowError(UiStrings.ElevationDenied);
+                    return;
+                }
+
+                if (status == ElevationStatus.AlreadyAdmin)
+                {
+                    this.ShowError(UiStrings.AlreadyAdmin);
+                    return;
+                }
+
+                if (status != ElevationStatus.Granted)
+                {
+                    this.ShowError(UiStrings.GrantFailed);
+                    return;
+                }
+
                 bool inList = await this.client.UserIsInListAsync(cancellationToken);
                 this.IsAdministrator = inList;
                 this.UpdateDisplayText();
-                this.AdministratorGranted?.Invoke(this, EventArgs.Empty);
+                if (inList)
+                {
+                    this.AdministratorGranted?.Invoke(this, EventArgs.Empty);
+                }
+                else
+                {
+                    this.ShowError(UiStrings.GrantFailed);
+                }
             }
             catch (Exception exception) when (IsServiceUnavailable(exception))
             {
@@ -162,7 +193,13 @@ namespace Sudolet.UI.Core
             try
             {
                 this.SetStatus(UiStrings.Removing, string.Empty);
-                await this.client.RemoveUserFromAdministratorsGroupAsync(RemovalReason.UserRequest, cancellationToken);
+                bool removed = await this.client.RemoveUserFromAdministratorsGroupAsync(RemovalReason.UserRequest, cancellationToken);
+                if (!removed)
+                {
+                    this.ShowError(UiStrings.RemoveFailed);
+                    return;
+                }
+
                 this.IsAdministrator = false;
                 this.UpdateDisplayText();
                 this.AdministratorRemoved?.Invoke(this, EventArgs.Empty);

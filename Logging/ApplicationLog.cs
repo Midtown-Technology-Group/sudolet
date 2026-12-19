@@ -43,7 +43,7 @@ namespace Sudolet
         static ApplicationLog()
         {
             // Get an EventLog object for this service's log.
-            log = new System.Diagnostics.EventLog(Properties.Resources.ApplicationLogName)
+            log = new System.Diagnostics.EventLog("Application")
             {
                 // Specify the source name for this event log.
                 Source = SourceName
@@ -58,7 +58,7 @@ namespace Sudolet
             // If the specified source name does not exist, create it.
             if (!System.Diagnostics.EventLog.SourceExists(SourceName))
             {
-                System.Diagnostics.EventLog.CreateEventSource(SourceName, Properties.Resources.ApplicationLogName);
+                System.Diagnostics.EventLog.CreateEventSource(SourceName, "Application");
             }
         }
 

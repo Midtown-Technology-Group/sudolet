@@ -174,16 +174,22 @@ namespace Sudolet
         /// <param name="remoteAddress">
         /// The address of the remote host from which a request for administrator rights came, if applicable.
         /// </param>
-        public static void AddUser(WindowsIdentity userIdentity, DateTime? expirationTime, string remoteAddress)
+        public static ElevationStatus AddUser(WindowsIdentity userIdentity, DateTime? expirationTime, string remoteAddress)
         {
-            AddUser(UserIdentitySnapshot.Capture(userIdentity), expirationTime, remoteAddress);
+            return AddUser(UserIdentitySnapshot.Capture(userIdentity), expirationTime, remoteAddress);
         }
 
-        public static void AddUser(UserIdentitySnapshot userIdentity, DateTime? expirationTime, string remoteAddress)
+        public static ElevationStatus AddUser(UserIdentitySnapshot userIdentity, DateTime? expirationTime, string remoteAddress)
         {
-            if (userIdentity == null)
+            if ((userIdentity == null) || (userIdentity.UserSid == null) || (userIdentity.GroupSids == null))
             {
-                return;
+                return ElevationStatus.Failed;
+            }
+
+            string localAdminGroupName = LocalAdminGroupName;
+            if (string.IsNullOrEmpty(localAdminGroupName))
+            {
+                return ElevationStatus.Failed;
             }
 
             bool userIsAuthorized = Settings.UserIsAuthorizedLocally(userIdentity);
@@ -192,34 +198,107 @@ namespace Sudolet
                 userIsAuthorized &= Settings.UserIsAuthorizedRemotely(userIdentity);
             }
 
-            if (
-                (!string.IsNullOrEmpty(LocalAdminGroupName)) &&
-                (userIdentity.UserSid != null) &&
-                (userIdentity.GroupSids != null) &&
-                (userIsAuthorized)
-               )
+            if (!userIsAuthorized)
             {
-                EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-                encryptedSettings.AddUser(userIdentity.UserSid, userIdentity.Name, expirationTime, remoteAddress);
-                if (!AddUserToAdministrators(userIdentity.UserSid))
+                ApplicationLog.WriteEvent(
+                    string.Format("Elevation denied by policy for {0} ({1}).", userIdentity.Name, userIdentity.UserSid),
+                    EventID.DebugMessage,
+                    System.Diagnostics.EventLogEntryType.Warning);
+                return ElevationStatus.Denied;
+            }
+
+            SecurityIdentifier userSid = userIdentity.UserSid;
+            lock (EncryptedSettings.SyncRoot)
+            {
+                try
                 {
-                    encryptedSettings.RemoveUser(userIdentity.UserSid);
+                    EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                    bool alreadyTracked = encryptedSettings.ContainsSID(userSid);
+                    bool directMember = IsDirectMemberOfLocalAdministrators(userSid);
+
+                    if (!alreadyTracked && directMember)
+                    {
+                        // Membership was not created or tracked by Sudolet; do not claim it.
+                        return ElevationStatus.AlreadyAdmin;
+                    }
+
+                    DateTime? previousExpiration = alreadyTracked ? encryptedSettings.GetExpirationTime(userSid) : null;
+                    encryptedSettings.AddUser(userSid, userIdentity.Name, expirationTime, remoteAddress);
+
+                    int result = AddLocalGroupMembers(localAdminGroupName, userSid);
+                    if ((result == 0) || (result == 1378))
+                    {
+                        if (result == 0)
+                        {
+                            ApplicationLog.WriteEvent(
+                                string.Format(Properties.Resources.UserAddedToAdminsGroup, userSid, GetAccountNameFromSID(userSid)),
+                                EventID.UserAddedToAdminsSuccess,
+                                System.Diagnostics.EventLogEntryType.Information);
+                        }
+
+                        return ElevationStatus.Granted;
+                    }
+
+                    // Roll back only the list entry this call created or changed.
+                    if (alreadyTracked)
+                    {
+                        encryptedSettings.AddedUsers[userSid].ExpirationTime = previousExpiration;
+                        encryptedSettings.Save();
+                    }
+                    else
+                    {
+                        encryptedSettings.RemoveUser(userSid);
+                    }
+
+                    ApplicationLog.WriteEvent(
+                        string.Format(Properties.Resources.AddingUserReturnedError, userSid, GetAccountNameFromSID(userSid), result),
+                        EventID.UserAddedToAdminsFailure,
+                        System.Diagnostics.EventLogEntryType.Warning);
+                    return ElevationStatus.Failed;
+                }
+                catch (Exception exception)
+                {
+                    ApplicationLog.WriteEvent(
+                        string.Format("Failed to grant administrator rights to {0}: {1}: {2}", userSid, exception.GetType().Name, exception.Message),
+                        EventID.UserAddedToAdminsFailure,
+                        System.Diagnostics.EventLogEntryType.Error);
+                    return ElevationStatus.Failed;
                 }
             }
+        }
+
+        private static bool IsDirectMemberOfLocalAdministrators(SecurityIdentifier userSid)
+        {
+            SecurityIdentifier[] localAdminSids = GetLocalGroupMembers(LocalAdminGroupName);
+            if (localAdminSids == null)
+            {
+                return false;
+            }
+
+            foreach (SecurityIdentifier sid in localAdminSids)
+            {
+                if ((sid != null) && sid.Equals(userSid))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>
         /// Adds the given security identifier (SID) to the local Administrators group.
         /// </summary>
-        /// <param name="userSid">
-        /// The security identifier (SID) to be added to the local Administrators group.
-        /// </param>
         private static bool AddUserToAdministrators(SecurityIdentifier userSid)
         {
             int result = AddLocalGroupMembers(LocalAdminGroupName, userSid);
-            if (result == 0)
+            if ((result == 0) || (result == 1378))
             {
-                ApplicationLog.WriteEvent(string.Format(Properties.Resources.UserAddedToAdminsGroup, userSid, GetAccountNameFromSID(userSid)), EventID.UserAddedToAdminsSuccess, System.Diagnostics.EventLogEntryType.Information);
+                if (result == 0)
+                {
+                    ApplicationLog.WriteEvent(string.Format(Properties.Resources.UserAddedToAdminsGroup, userSid, GetAccountNameFromSID(userSid)), EventID.UserAddedToAdminsSuccess, System.Diagnostics.EventLogEntryType.Information);
+                }
+
                 return true;
             }
             else
@@ -232,104 +311,119 @@ namespace Sudolet
         /// <summary>
         /// Removes the given security identifier (SID) from the local Administrators group.
         /// </summary>
-        /// <param name="userSid">
-        /// The security identifier (SID) to be removed from the local Administrators group.
-        /// </param>
-        /// <param name="reason">
-        /// The reason for the removal.
-        /// </param>
-        public static void RemoveUser(SecurityIdentifier userSid, RemovalReason reason)
+        public static bool RemoveUser(SecurityIdentifier userSid, RemovalReason reason)
         {
-            // TODO: Only do this if the user is a member of the group?
+            if (string.IsNullOrEmpty(LocalAdminGroupName) || (userSid == null))
+            {
+                return false;
+            }
 
-            if ((!string.IsNullOrEmpty(LocalAdminGroupName)) && (userSid != null))
+            lock (EncryptedSettings.SyncRoot)
             {
                 SecurityIdentifier[] localAdminSids = GetLocalGroupMembers(LocalAdminGroupName);
-                if (localAdminSids == null)
+                bool inGroup = false;
+                if (localAdminSids != null)
                 {
-                    return;
-                }
-
-                foreach (SecurityIdentifier sid in localAdminSids)
-                {
-                    if ((sid != null) && sid.Equals(userSid))
+                    foreach (SecurityIdentifier sid in localAdminSids)
                     {
-                        string accountName = GetAccountNameFromSID(userSid);
-                        int result = RemoveLocalGroupMembers(LocalAdminGroupName, userSid);
-                        if (result == 0)
+                        if ((sid != null) && sid.Equals(userSid))
                         {
-                            EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-                            encryptedSettings.RemoveUser(userSid);
-
-                            string reasonString = Properties.Resources.RemovalReasonUnknown;
-                            switch (reason)
-                            {
-                                case RemovalReason.ServiceStopped:
-                                    reasonString = Properties.Resources.RemovalReasonServiceStopped;
-                                    break;
-                                case RemovalReason.Timeout:
-                                    reasonString = Properties.Resources.RemovalReasonTimeout;
-                                    break;
-                                case RemovalReason.UserLogoff:
-                                    reasonString = Properties.Resources.RemovalReasonUserLogoff;
-                                    break;
-                                case RemovalReason.UserRequest:
-                                    reasonString = Properties.Resources.RemovalReasonUserRequest;
-                                    break;
-                            }
-                            string message = string.Format(Properties.Resources.UserRemoved, userSid, accountName, reasonString);
-                            ApplicationLog.WriteEvent(message, EventID.UserRemovedFromAdminsSuccess, System.Diagnostics.EventLogEntryType.Information);
-
-
-
-                            if (Settings.LogOffAfterExpiration > 0)
-                            {
-                                int MB_OK = 0x0;
-                                int MB_ICONWARNING = 0x00000030;
-
-                                // Get a WindowsIdentity object for the user matching the added user SID.
-                                WindowsIdentity sessionIdentity = null;
-                                WindowsIdentity userIdentity = null;
-                                int sendToSessionId = 0;
-                                /*bool performRemoval = true;*/
-                                int[] currentSessionIds = LsaLogonSessions.LogonSessions.GetLoggedOnUserSessionIds();
-                                foreach (int sessionId in currentSessionIds)
-                                {
-                                    if (LsaLogonSessions.LogonSessions.GetSidForSessionId(sessionId) == userSid)
-                                    {
-                                        sendToSessionId = sessionId;
-                                    }
-                                    sessionIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId);
-                                    if ((sessionIdentity != null) && sessionIdentity.User.Equals(userSid))
-                                    {
-                                        userIdentity = sessionIdentity;
-                                    }
-                                }
-                                int response = 0;
-
-                                System.Text.StringBuilder messageBuilder = new System.Text.StringBuilder();
-                                for (int i = 0; i < Settings.LogOffMessage.Length; i++)
-                                {
-                                    if (i == (Settings.LogOffMessage.Length - 1))
-                                    {
-                                        messageBuilder.Append(Settings.LogOffMessage[i]);
-                                    }
-                                    else
-                                    {
-                                        messageBuilder.AppendLine(Settings.LogOffMessage[i]);
-                                    }
-                                }
-                                int returnValue = LsaLogonSessions.LogonSessions.SendMessageToSession(sendToSessionId, messageBuilder.ToString(), (MB_OK + MB_ICONWARNING), Settings.LogOffAfterExpiration, out response);
-                                returnValue = LsaLogonSessions.LogonSessions.LogoffSession(sendToSessionId);
-                            }
-
-                        }
-                        else
-                        {
-                            ApplicationLog.WriteEvent(string.Format(Properties.Resources.RemovingUserReturnedError, userSid, accountName, result), EventID.UserRemovedFromAdminsFailure, System.Diagnostics.EventLogEntryType.Warning);
+                            inGroup = true;
+                            break;
                         }
                     }
                 }
+
+                string accountName = GetAccountNameFromSID(userSid);
+                bool removedFromGroup = false;
+                if (inGroup)
+                {
+                    int result = RemoveLocalGroupMembers(LocalAdminGroupName, userSid);
+                    if (result != 0)
+                    {
+                        ApplicationLog.WriteEvent(string.Format(Properties.Resources.RemovingUserReturnedError, userSid, accountName, result), EventID.UserRemovedFromAdminsFailure, System.Diagnostics.EventLogEntryType.Warning);
+                        return false;
+                    }
+
+                    removedFromGroup = true;
+                }
+
+                EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                bool wasTracked = encryptedSettings.ContainsSID(userSid);
+                if (wasTracked)
+                {
+                    encryptedSettings.RemoveUser(userSid);
+                }
+
+                if (!removedFromGroup && !wasTracked)
+                {
+                    return false;
+                }
+
+                if (removedFromGroup)
+                {
+                    string reasonString = Properties.Resources.RemovalReasonUnknown;
+                    switch (reason)
+                    {
+                        case RemovalReason.ServiceStopped:
+                            reasonString = Properties.Resources.RemovalReasonServiceStopped;
+                            break;
+                        case RemovalReason.Timeout:
+                            reasonString = Properties.Resources.RemovalReasonTimeout;
+                            break;
+                        case RemovalReason.UserLogoff:
+                            reasonString = Properties.Resources.RemovalReasonUserLogoff;
+                            break;
+                        case RemovalReason.UserRequest:
+                            reasonString = Properties.Resources.RemovalReasonUserRequest;
+                            break;
+                    }
+
+                    string message = string.Format(Properties.Resources.UserRemoved, userSid, accountName, reasonString);
+                    ApplicationLog.WriteEvent(message, EventID.UserRemovedFromAdminsSuccess, System.Diagnostics.EventLogEntryType.Information);
+
+                    if ((reason == RemovalReason.Timeout) && (Settings.LogOffAfterExpiration > 0))
+                    {
+                        int sendToSessionId = 0;
+                        int[] currentSessionIds = LsaLogonSessions.LogonSessions.GetLoggedOnUserSessionIds();
+                        if (currentSessionIds != null)
+                        {
+                            foreach (int sessionId in currentSessionIds)
+                            {
+                                SecurityIdentifier sessionSid = LsaLogonSessions.LogonSessions.GetSidForSessionId(sessionId);
+                                if ((sessionSid != null) && sessionSid.Equals(userSid))
+                                {
+                                    sendToSessionId = sessionId;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (sendToSessionId > 0)
+                        {
+                            const int MB_OK = 0x0;
+                            const int MB_ICONWARNING = 0x00000030;
+
+                            System.Text.StringBuilder messageBuilder = new System.Text.StringBuilder();
+                            for (int i = 0; i < Settings.LogOffMessage.Length; i++)
+                            {
+                                if (i == (Settings.LogOffMessage.Length - 1))
+                                {
+                                    messageBuilder.Append(Settings.LogOffMessage[i]);
+                                }
+                                else
+                                {
+                                    messageBuilder.AppendLine(Settings.LogOffMessage[i]);
+                                }
+                            }
+
+                            int returnValue = LsaLogonSessions.LogonSessions.SendMessageToSession(sendToSessionId, messageBuilder.ToString(), (MB_OK + MB_ICONWARNING), Settings.LogOffAfterExpiration, out int response);
+                            returnValue = LsaLogonSessions.LogonSessions.LogoffSession(sendToSessionId);
+                        }
+                    }
+                }
+
+                return true;
             }
         }
 
@@ -371,7 +465,7 @@ namespace Sudolet
 
                         if (expirationTime.HasValue)
                         { // The user's rights expire at some point.
-                            if (expirationTime.Value > DateTime.Now)
+                            if (expirationTime.Value > DateTime.UtcNow)
                             { // The user's administrator rights expire in the future.
 
                                 // Nothing to do here, since the user is already in the administrators group.
@@ -424,7 +518,7 @@ namespace Sudolet
 
                         if (expirationTime.HasValue)
                         { // The user's rights expire at some point.
-                            if (expirationTime.Value > DateTime.Now)
+                            if (expirationTime.Value > DateTime.UtcNow)
                             { // The user's administrator rights expire in the future.
                                 string accountName = GetAccountNameFromSID(addedUserList[i]);
                                 if (Settings.OverrideRemovalByOutsideProcess)

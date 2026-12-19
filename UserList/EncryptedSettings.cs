@@ -1,6 +1,8 @@
 namespace Sudolet
 {
     using System;
+    using System.IO;
+    using System.Security.AccessControl;
     using System.Security.Cryptography;
     using System.Security.Principal;
     using System.Xml;
@@ -73,6 +75,77 @@ namespace Sudolet
             }
             catch (Exception) { }
             */
+        }
+
+        /// <summary>
+        /// Serializes all read-modify-write operations on the persisted user list.
+        /// </summary>
+        public static readonly object SyncRoot = new object();
+
+        /// <summary>
+        /// Verifies or creates the ProgramData storage directory with a protected ACL
+        /// granting only SYSTEM and Administrators access.
+        /// </summary>
+        public static void EnsureSecureStorage()
+        {
+            lock (SyncRoot)
+            {
+                string filePath = SettingsFilePath;
+                string directoryPath = Path.GetDirectoryName(filePath);
+                Directory.CreateDirectory(directoryPath);
+
+                SecurityIdentifier system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                SecurityIdentifier admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                bool isSystem;
+                using (WindowsIdentity current = WindowsIdentity.GetCurrent())
+                {
+                    isSystem = current.IsSystem;
+                }
+
+                DirectoryInfo directory = new DirectoryInfo(directoryPath);
+                DirectorySecurity existingDirectorySecurity = directory.GetAccessControl();
+                SecurityIdentifier directoryOwner = existingDirectorySecurity.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                if ((directoryOwner == null) || (!directoryOwner.Equals(system) && !directoryOwner.Equals(admins)))
+                {
+                    if (!isSystem)
+                    {
+                        throw new InvalidOperationException("The Sudolet data directory owner is not SYSTEM or Administrators.");
+                    }
+
+                    directoryOwner = system;
+                }
+
+                DirectorySecurity directorySecurity = new DirectorySecurity();
+                directorySecurity.SetOwner(directoryOwner);
+                directorySecurity.SetAccessRuleProtection(true, false);
+                InheritanceFlags inheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+                directorySecurity.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, inheritance, PropagationFlags.None, AccessControlType.Allow));
+                directorySecurity.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, inheritance, PropagationFlags.None, AccessControlType.Allow));
+                directory.SetAccessControl(directorySecurity);
+
+                if (File.Exists(filePath))
+                {
+                    FileInfo file = new FileInfo(filePath);
+                    FileSecurity existingFileSecurity = file.GetAccessControl();
+                    SecurityIdentifier fileOwner = existingFileSecurity.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                    if ((fileOwner == null) || (!fileOwner.Equals(system) && !fileOwner.Equals(admins)))
+                    {
+                        if (!isSystem)
+                        {
+                            throw new InvalidOperationException("The Sudolet user list owner is not SYSTEM or Administrators.");
+                        }
+
+                        fileOwner = system;
+                    }
+
+                    FileSecurity fileSecurity = new FileSecurity();
+                    fileSecurity.SetOwner(fileOwner);
+                    fileSecurity.SetAccessRuleProtection(true, false);
+                    fileSecurity.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, AccessControlType.Allow));
+                    fileSecurity.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, AccessControlType.Allow));
+                    file.SetAccessControl(fileSecurity);
+                }
+            }
         }
 
         /// <summary>
@@ -309,66 +382,53 @@ namespace Sudolet
         /// </param>
         private void Save(string filePath)
         {
-            try
+            if (string.Equals(filePath, SettingsFilePath, StringComparison.OrdinalIgnoreCase))
             {
-                // Serialize the current object to a memory stream.
-                System.IO.MemoryStream plaintextStream = new System.IO.MemoryStream();
-                System.Xml.XmlTextWriter plaintextWriter = new System.Xml.XmlTextWriter(plaintextStream, System.Text.Encoding.Unicode);
-                XmlSerializer serializer = EncryptedSettings.Serializer;
-                lock (serializer)
+                EnsureSecureStorage();
+            }
+
+            byte[] plaintextBytes;
+            using (MemoryStream plaintextStream = new MemoryStream())
+            {
+                using (XmlTextWriter plaintextWriter = new XmlTextWriter(plaintextStream, System.Text.Encoding.Unicode))
                 {
-                    plaintextWriter.Indentation = 0;
-                    plaintextWriter.Formatting = System.Xml.Formatting.None;
-                    serializer.Serialize(plaintextWriter, this);
+                    XmlSerializer serializer = EncryptedSettings.Serializer;
+                    lock (serializer)
+                    {
+                        plaintextWriter.Indentation = 0;
+                        plaintextWriter.Formatting = System.Xml.Formatting.None;
+                        serializer.Serialize(plaintextWriter, this);
+                    }
                 }
 
-                // Convert the plaintext memory stream to an array of bytes.
-                byte[] plaintextBytes = plaintextStream.ToArray();
-
-                // Encrypt the plaintext byte array.
-                byte[] ciphertextBytes = ProtectedData.Protect(plaintextBytes, null, DataProtectionScope.LocalMachine);
-
-                /*
-                string byteHashString = ComputeHash(ciphertextBytes);
-                */
-                plaintextWriter.Close();
-                plaintextWriter.Dispose();
-
-                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(filePath));
-
-                // Write the encrypted byte array to the file.
-                System.IO.FileStream ciphertextStream = new System.IO.FileStream(filePath, System.IO.FileMode.Create, System.IO.FileAccess.Write);
-                ciphertextStream.Write(ciphertextBytes, 0, ciphertextBytes.Length);
-                ciphertextStream.Close();
-            }
-            catch (System.InvalidOperationException)
-            {
-                throw;
+                plaintextBytes = plaintextStream.ToArray();
             }
 
-            /*
-            // This is the unencrypted version.
+            byte[] ciphertextBytes = ProtectedData.Protect(plaintextBytes, null, DataProtectionScope.LocalMachine);
+            string directoryPath = Path.GetDirectoryName(filePath);
+            Directory.CreateDirectory(directoryPath);
+
+            string temporaryPath = filePath + ".tmp";
+            File.WriteAllBytes(temporaryPath, ciphertextBytes);
             try
             {
-                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(filePath));
-                System.Xml.XmlTextWriter writer = new System.Xml.XmlTextWriter(filePath, System.Text.Encoding.Unicode);
-                XmlSerializer serializer = EncryptedSettings.Serializer;
-                lock (serializer)
+                if (File.Exists(filePath))
                 {
-                    writer.Indentation = 1;
-                    writer.IndentChar = '\t';
-                    writer.Formatting = System.Xml.Formatting.Indented;
-                    serializer.Serialize(writer, this);
+                    File.Replace(temporaryPath, filePath, filePath + ".bak", true);
                 }
-                writer.Close();
+                else
+                {
+                    File.Move(temporaryPath, filePath);
+                }
             }
-            catch (System.InvalidOperationException)
+            finally
             {
-                throw;
+                if (File.Exists(temporaryPath))
+                {
+                    File.Delete(temporaryPath);
+                }
             }
-            */
         }
-
 
         /// <summary>
         /// Loads application settings from the specified file.
@@ -378,58 +438,42 @@ namespace Sudolet
         /// </param>
         private void Load(string filePath)
         {
-            if (System.IO.File.Exists(filePath))
-            { // The specified file exists.
-                byte[] buffer = new byte[128];
-                int bytesRead = int.MinValue;
+            if (!File.Exists(filePath))
+            {
+                this.AddedUsers = new UserList();
+                return;
+            }
 
-                // Read the encrypted bytes from the file.
-                System.IO.MemoryStream ciphertextMemoryStream = new System.IO.MemoryStream();
-                System.IO.FileStream ciphertextFileStream = new System.IO.FileStream(filePath, System.IO.FileMode.Open, System.IO.FileAccess.Read);
-                while ((bytesRead = ciphertextFileStream.Read(buffer, 0, buffer.Length)) > 0)
+            if (string.Equals(filePath, SettingsFilePath, StringComparison.OrdinalIgnoreCase))
+            {
+                EnsureSecureStorage();
+            }
+
+            try
+            {
+                byte[] ciphertextBytes = File.ReadAllBytes(filePath);
+                byte[] plaintextBytes = ProtectedData.Unprotect(ciphertextBytes, null, DataProtectionScope.LocalMachine);
+                EncryptedSettings deserializedSettings;
+                using (MemoryStream plaintextStream = new MemoryStream(plaintextBytes))
+                using (XmlTextReader reader = new XmlTextReader(plaintextStream))
                 {
-                    ciphertextMemoryStream.Write(buffer, 0, bytesRead);
+                    XmlSerializer serializer = EncryptedSettings.Serializer;
+                    lock (serializer)
+                    {
+                        deserializedSettings = (EncryptedSettings)serializer.Deserialize(reader);
+                    }
                 }
-                ciphertextFileStream.Close();
 
-                // Convert the encrypted bytes to an array.
-                byte[] ciphertextBytes = ciphertextMemoryStream.ToArray();
-
-                // Decrypt the byte array.
-                byte[] plaintextBytes = System.Security.Cryptography.ProtectedData.Unprotect(ciphertextBytes, null, DataProtectionScope.LocalMachine);
-
-                ciphertextMemoryStream.Close();
-
-                // Deserialize the plaintext byte array.
-                EncryptedSettings deserializedSettings = null;
-                System.IO.MemoryStream plaintextStream = new System.IO.MemoryStream(plaintextBytes);
-                System.Xml.XmlTextReader reader = new XmlTextReader(plaintextStream);
-                XmlSerializer serializer = EncryptedSettings.Serializer;
-                lock (serializer)
+                if (deserializedSettings == null || deserializedSettings.AddedUsers == null)
                 {
-                    deserializedSettings = (EncryptedSettings)serializer.Deserialize(reader);
+                    throw new InvalidDataException("The Sudolet user list is empty or invalid.");
                 }
-                reader.Close();
-                plaintextStream.Close();
-
-                /*
-                // This is the unencrypted version.
-                EncryptedSettings deserializedSettings = null;
-                System.Xml.XmlTextReader reader = new XmlTextReader(filePath);
-                XmlSerializer serializer = EncryptedSettings.Serializer;
-                lock (serializer)
-                {
-                    deserializedSettings = (EncryptedSettings)serializer.Deserialize(reader);
-                }
-                reader.Close();
-                */
 
                 this.AddedUsers = deserializedSettings.AddedUsers;
             }
-            else
-            { // The specified file does not exist. Save a new one.
-                this.AddedUsers = new UserList();
-                this.Save(filePath);
+            catch (Exception exception)
+            {
+                throw new InvalidDataException("The Sudolet user list could not be loaded.", exception);
             }
         }
 

@@ -60,9 +60,16 @@ namespace Sudolet.UI
         public static bool Authenticate(IntPtr ownerHandle)
         {
             string expectedUser;
+            SecurityIdentifier? expectedSid;
             using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
             {
                 expectedUser = identity.Name;
+                expectedSid = identity.User;
+            }
+
+            if (expectedSid == null)
+            {
+                return false;
             }
 
             int errorCode = 0;
@@ -75,13 +82,7 @@ namespace Sudolet.UI
                     return false;
                 }
 
-                if (!string.Equals(credentials.UserName, expectedUser, StringComparison.OrdinalIgnoreCase))
-                {
-                    errorCode = 1326;
-                    continue;
-                }
-
-                errorCode = ValidateCredentials(credentials);
+                errorCode = ValidateCredentials(credentials, expectedSid);
                 if (errorCode == 0)
                 {
                     return true;
@@ -179,7 +180,7 @@ namespace Sudolet.UI
             }
         }
 
-        private static int ValidateCredentials(NetworkCredential credentials)
+        private static int ValidateCredentials(NetworkCredential credentials, SecurityIdentifier? expectedSid)
         {
             string userName = credentials.UserName;
             string domain = credentials.Domain;
@@ -200,6 +201,16 @@ namespace Sudolet.UI
                 if (!success)
                 {
                     error = Marshal.GetLastWin32Error();
+                }
+                else if (tokenHandle != IntPtr.Zero)
+                {
+                    using (WindowsIdentity authenticated = new WindowsIdentity(tokenHandle))
+                    {
+                        if ((authenticated.User == null) || (expectedSid == null) || !authenticated.User.Equals(expectedSid))
+                        {
+                            error = 1326;
+                        }
+                    }
                 }
             }
             finally

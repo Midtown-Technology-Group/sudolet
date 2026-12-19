@@ -863,46 +863,12 @@ namespace Sudolet
         /// </returns>
         private static bool UserIsAuthorized(WindowsIdentity userIdentity, string[] allowedSidsList, string[] deniedSidsList)
         {
-            /*
-            WindowsIdentity userIdentity = null;
-
-            if (ServiceSecurityContext.Current != null)
-            {
-                userIdentity = ServiceSecurityContext.Current.WindowsIdentity;
-            }
-            */
-
             if (userIdentity == null)
             {
                 return false;
             }
 
-            if (((deniedSidsList != null) && (deniedSidsList.Length > 0)) && AccountListContainsIdentity(deniedSidsList, userIdentity))
-            { // The denied list contains entries. Check the user against that list first.
-                return false;
-            }
-
-            // The user hasn't been denied yet, so now we check for authorization.
-
-            // Check the authorization list.
-            if (allowedSidsList == null)
-            { // The allowed list is null, meaning everyone is allowed administrator rights.
-                return true;
-            }
-            else if (allowedSidsList.Length == 0)
-            { // The allowed list is empty, meaning no one is allowed administrator rights.
-                return false;
-            }
-            else
-            { // The allowed list has entries.
-                if (AccountListContainsIdentity(allowedSidsList, userIdentity))
-                {
-                    return true;
-                }
-
-                // The user was not found in the allowed list, so the user is not authorized.
-                return false;
-            }
+            return UserIsAuthorized(UserIdentitySnapshot.Capture(userIdentity), allowedSidsList, deniedSidsList);
         }
 
         /// <summary>
@@ -925,25 +891,25 @@ namespace Sudolet
                 return false;
             }
 
-            if (((deniedSidsList != null) && (deniedSidsList.Length > 0)) && AccountListContainsIdentity(deniedSidsList, userIdentity))
-            {
+            if (((deniedSidsList != null) && (deniedSidsList.Length > 0)) && AccountListContainsIdentity(deniedSidsList, userIdentity, true))
+            { // An unresolvable deny entry fails closed.
                 return false;
             }
 
             if (allowedSidsList == null)
-            {
+            { // The allowed list is null, meaning everyone is allowed administrator rights.
                 return true;
             }
 
             if (allowedSidsList.Length == 0)
-            {
+            { // The allowed list is empty, meaning no one is allowed administrator rights.
                 return false;
             }
 
-            return AccountListContainsIdentity(allowedSidsList, userIdentity);
+            return AccountListContainsIdentity(allowedSidsList, userIdentity, false);
         }
 
-        private static bool AccountListContainsIdentity(string[] accountList, UserIdentitySnapshot userIdentity)
+        private static bool AccountListContainsIdentity(string[] accountList, UserIdentitySnapshot userIdentity, bool failOnUnresolved)
         {
             if ((accountList == null) || (accountList.Length == 0) || (userIdentity == null))
             {
@@ -955,6 +921,11 @@ namespace Sudolet
                 SecurityIdentifier sid = GetSIDFromAccountName(account);
                 if (sid == null)
                 {
+                    if (failOnUnresolved)
+                    {
+                        return true;
+                    }
+
                     continue;
                 }
 
@@ -965,7 +936,7 @@ namespace Sudolet
 
                 foreach (SecurityIdentifier groupSid in userIdentity.GroupSids)
                 {
-                    if (groupSid.Equals(sid))
+                    if ((groupSid != null) && groupSid.Equals(sid))
                     {
                         return true;
                     }
