@@ -78,6 +78,7 @@ namespace Sudolet
         private const int MaxRequestBytes = 4096;
         private const int RequestTimeoutMilliseconds = 2000;
 
+        private readonly string pipeName;
         private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
         private readonly AdminGroupManipulator manipulator = new AdminGroupManipulator();
         private readonly ConcurrentDictionary<int, Task> handlers = new ConcurrentDictionary<int, Task>();
@@ -93,6 +94,16 @@ namespace Sudolet
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetNamedPipeClientProcessId(IntPtr hNamedPipe, out uint clientProcessId);
+
+        public AdminGroupPipeServer(string pipeName = PipeName)
+        {
+            if (string.IsNullOrWhiteSpace(pipeName) || pipeName.Length > 200)
+            {
+                throw new ArgumentException("A valid pipe name is required.", nameof(pipeName));
+            }
+
+            this.pipeName = pipeName;
+        }
 
         public void Start()
         {
@@ -164,7 +175,7 @@ namespace Sudolet
             this.Stop();
         }
 
-        private static NamedPipeServerStream CreatePipe(bool firstInstance)
+        private NamedPipeServerStream CreatePipe(bool firstInstance)
         {
             PipeSecurity security = new PipeSecurity();
             SecurityIdentifier system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
@@ -190,7 +201,7 @@ namespace Sudolet
             }
 
             return NamedPipeServerStreamAcl.Create(
-                PipeName,
+                this.pipeName,
                 PipeDirection.InOut,
                 MaxInstances,
                 PipeTransmissionMode.Byte,

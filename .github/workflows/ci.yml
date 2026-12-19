@@ -52,6 +52,7 @@ jobs:
           whoami /all
           query session
           Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' | Select-Object EnableLUA, ConsentPromptBehaviorAdmin, PromptOnSecureDesktop
+          exit 0
       - name: Build
         run: dotnet build Sudolet.sln -c Release -warnaserror
       - name: Test
