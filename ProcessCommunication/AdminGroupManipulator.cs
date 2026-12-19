@@ -30,14 +30,6 @@ namespace Sudolet
                 return ElevationStatus.ReasonRequired;
             }
 
-            if (!string.IsNullOrWhiteSpace(reason))
-            {
-                ApplicationLog.WriteEvent(
-                    string.Format("The user provided the following reason for administrator rights: {0}", reason.Trim()),
-                    EventID.ReasonProvidedByUser,
-                    EventLogEntryType.Information);
-            }
-
             if (!string.IsNullOrEmpty(remoteAddress))
             {
                 ApplicationLog.WriteEvent(
@@ -48,7 +40,33 @@ namespace Sudolet
 
             int timeoutMinutes = GetTimeoutForUser(userIdentity);
             DateTime expirationTime = DateTime.UtcNow.AddMinutes(timeoutMinutes);
-            return LocalAdministratorGroup.AddUser(userIdentity, expirationTime, remoteAddress);
+            ElevationStatus status = LocalAdministratorGroup.AddUser(userIdentity, expirationTime, remoteAddress);
+            if ((status == ElevationStatus.Granted) && !string.IsNullOrWhiteSpace(reason))
+            {
+                try
+                {
+                    ApplicationLog.WriteEvent(
+                        string.Format("The user provided the following reason for administrator rights: {0}", SanitizeLogText(reason)),
+                        EventID.ReasonProvidedByUser,
+                        EventLogEntryType.Information);
+                }
+                catch (Exception)
+                {
+                }
+            }
+
+            return status;
+        }
+
+        private static string SanitizeLogText(string value)
+        {
+            System.Text.StringBuilder builder = new System.Text.StringBuilder(value.Length);
+            foreach (char character in value.Trim())
+            {
+                builder.Append(char.IsControl(character) ? ' ' : character);
+            }
+
+            return builder.ToString();
         }
 
         private static bool IsReasonAcceptable(string reason)

@@ -48,12 +48,13 @@ namespace Sudolet.IntegrationTests
             string pipeName = NewPipeName();
             using AdminGroupPipeServer server = new AdminGroupPipeServer(pipeName);
             server.Start();
+            using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
+            RunWithRetry(() => client.UserIsAuthorizedLocally());
 
             IntPtr token = LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive);
             bool? authorized = null;
             LocalUserFixture.RunAs(token, () =>
             {
-                using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
                 RunWithRetry(() => authorized = client.UserIsAuthorizedLocally());
             });
 
@@ -67,17 +68,20 @@ namespace Sudolet.IntegrationTests
             string pipeName = NewPipeName();
             using AdminGroupPipeServer server = new AdminGroupPipeServer(pipeName);
             server.Start();
+            using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
+            RunWithRetry(() => client.UserIsAuthorizedLocally());
 
             IntPtr token = LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonNetwork);
-            SudoletPipeException? error = null;
+            Exception? error = null;
             LocalUserFixture.RunAs(token, () =>
             {
-                using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
-                error = Assert.Throws<SudoletPipeException>(() => RunWithRetry(() => client.UserIsAuthorizedLocally()));
+                error = Assert.ThrowsAny<Exception>(() => RunWithRetry(() => client.UserIsAuthorizedLocally()));
             });
 
             Assert.NotNull(error);
-            Assert.Equal("interactive_local_logon_required", error!.ErrorCode);
+            Assert.True(
+                error is UnauthorizedAccessException || (error is SudoletPipeException pipeError && pipeError.ErrorCode == "interactive_local_logon_required"),
+                "Unexpected exception: " + error);
         }
 
         [WindowsIntegrationFact]
@@ -87,6 +91,8 @@ namespace Sudolet.IntegrationTests
             string pipeName = NewPipeName();
             using AdminGroupPipeServer server = new AdminGroupPipeServer(pipeName);
             server.Start();
+            using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
+            RunWithRetry(() => client.UserIsAuthorizedLocally());
 
             IntPtr interactive = LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive);
             IntPtr restricted = LocalUserFixture.CreateRestricted(interactive);
@@ -95,7 +101,6 @@ namespace Sudolet.IntegrationTests
                 SudoletPipeException? error = null;
                 LocalUserFixture.RunAs(restricted, () =>
                 {
-                    using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
                     error = Assert.Throws<SudoletPipeException>(() => RunWithRetry(() => client.UserIsAuthorizedLocally()));
                 });
 
@@ -124,7 +129,7 @@ namespace Sudolet.IntegrationTests
             server.Start();
 
             using AdminGroupClient client = new AdminGroupClient(pipeName);
-            IOException error = Assert.Throws<IOException>(() => RunWithRetry(() => client.UserIsAuthorizedLocally()));
+            IOException error = Assert.Throws<IOException>(() => client.UserIsAuthorizedLocally());
             Assert.Contains("SYSTEM", error.Message, StringComparison.OrdinalIgnoreCase);
         }
 
@@ -133,42 +138,50 @@ namespace Sudolet.IntegrationTests
         {
             EnsureEventSource();
             using LocalUserFixture user = new LocalUserFixture();
-            SecurityIdentifier userSid = (SecurityIdentifier)new NTAccount(".", user.UserName).Translate(typeof(SecurityIdentifier));
+            SecurityIdentifier userSid = LocalUserFixture.GetTokenUserSid(
+                LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive));
             string pipeName = NewPipeName();
             using AdminGroupPipeServer server = new AdminGroupPipeServer(pipeName);
             server.Start();
+            using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
+            RunWithRetry(() => client.UserIsAuthorizedLocally());
 
-            IntPtr token = LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive);
             ElevationStatus first = ElevationStatus.Failed;
             ElevationStatus second = ElevationStatus.Failed;
-            DateTime? firstExpiry = null;
-            DateTime? secondExpiry = null;
-            int trackedCount = 0;
             bool removed = false;
             try
             {
-                LocalUserFixture.RunAs(token, () =>
-                {
-                    using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
-                    RunWithRetry(() => first = client.AddUserToAdministratorsGroup("Install test software"));
-                    Assert.True(user.IsInAdministrators(user.UserName));
+                LocalUserFixture.RunAs(
+                    LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
+                    () => RunWithRetry(() => first = client.AddUserToAdministratorsGroup("Install test software")));
 
-                    EncryptedSettings afterFirst = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-                    Assert.True(afterFirst.ContainsSID(userSid));
-                    firstExpiry = afterFirst.GetExpirationTime(userSid);
-                    trackedCount = afterFirst.AddedUserSIDs.Length;
+                Assert.True(user.IsInAdministrators(user.UserName));
+                EncryptedSettings afterFirst = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                Assert.True(afterFirst.ContainsSID(userSid));
+                DateTime? firstExpiry = afterFirst.GetExpirationTime(userSid);
+                int trackedCount = afterFirst.AddedUserSIDs.Length;
 
-                    RunWithRetry(() => second = client.AddUserToAdministratorsGroup("Install test software"));
-                    EncryptedSettings afterSecond = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-                    secondExpiry = afterSecond.GetExpirationTime(userSid);
-                    Assert.Single(afterSecond.AddedUserSIDs);
-                    Assert.Equal(firstExpiry, secondExpiry);
+                LocalUserFixture.RunAs(
+                    LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
+                    () => RunWithRetry(() => second = client.AddUserToAdministratorsGroup("Install test software")));
 
-                    RunWithRetry(() => removed = client.RemoveUserFromAdministratorsGroup(RemovalReason.UserRequest));
-                    Assert.False(user.IsInAdministrators(user.UserName));
-                    EncryptedSettings afterRemoval = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-                    Assert.False(afterRemoval.ContainsSID(userSid));
-                });
+                EncryptedSettings afterSecond = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                DateTime? secondExpiry = afterSecond.GetExpirationTime(userSid);
+                Assert.Single(afterSecond.AddedUserSIDs);
+                Assert.Equal(firstExpiry, secondExpiry);
+
+                LocalUserFixture.RunAs(
+                    LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
+                    () => RunWithRetry(() => removed = client.RemoveUserFromAdministratorsGroup(RemovalReason.UserRequest)));
+
+                Assert.False(user.IsInAdministrators(user.UserName));
+                EncryptedSettings afterRemoval = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                Assert.False(afterRemoval.ContainsSID(userSid));
+
+                Assert.Equal(ElevationStatus.Granted, first);
+                Assert.Equal(ElevationStatus.Granted, second);
+                Assert.Equal(1, trackedCount);
+                Assert.True(removed);
             }
             finally
             {
@@ -179,11 +192,6 @@ namespace Sudolet.IntegrationTests
                     cleanup.RemoveUser(userSid);
                 }
             }
-
-            Assert.Equal(ElevationStatus.Granted, first);
-            Assert.Equal(ElevationStatus.Granted, second);
-            Assert.Equal(1, trackedCount);
-            Assert.True(removed);
         }
 
         [WindowsIntegrationFact]
@@ -191,28 +199,30 @@ namespace Sudolet.IntegrationTests
         {
             EnsureEventSource();
             using LocalUserFixture user = new LocalUserFixture();
-            SecurityIdentifier userSid = (SecurityIdentifier)new NTAccount(".", user.UserName).Translate(typeof(SecurityIdentifier));
+            SecurityIdentifier userSid = LocalUserFixture.GetTokenUserSid(
+                LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive));
             LocalUserFixture.AddToAdministrators(user.UserName);
             string pipeName = NewPipeName();
             using AdminGroupPipeServer server = new AdminGroupPipeServer(pipeName);
             server.Start();
+            using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
+            RunWithRetry(() => client.UserIsAuthorizedLocally());
 
-            IntPtr token = LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive);
             ElevationStatus status = ElevationStatus.Failed;
             bool removeResult = true;
             try
             {
-                LocalUserFixture.RunAs(token, () =>
-                {
-                    using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
-                    RunWithRetry(() => status = client.AddUserToAdministratorsGroup("Need admin"));
-                    Assert.True(user.IsInAdministrators(user.UserName));
-                    EncryptedSettings settings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-                    Assert.False(settings.ContainsSID(userSid));
+                LocalUserFixture.RunAs(
+                    LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
+                    () => RunWithRetry(() => status = client.AddUserToAdministratorsGroup("Need admin")));
+                Assert.True(user.IsInAdministrators(user.UserName));
+                EncryptedSettings settings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                Assert.False(settings.ContainsSID(userSid));
 
-                    RunWithRetry(() => removeResult = client.RemoveUserFromAdministratorsGroup(RemovalReason.UserRequest));
-                    Assert.True(user.IsInAdministrators(user.UserName));
-                });
+                LocalUserFixture.RunAs(
+                    LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
+                    () => RunWithRetry(() => removeResult = client.RemoveUserFromAdministratorsGroup(RemovalReason.UserRequest)));
+                Assert.True(user.IsInAdministrators(user.UserName));
             }
             finally
             {

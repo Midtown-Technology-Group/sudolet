@@ -82,14 +82,21 @@ namespace Sudolet
         /// </summary>
         public static readonly object SyncRoot = new object();
 
+        private static bool storageVerified;
+
         /// <summary>
         /// Verifies or creates the ProgramData storage directory with a protected ACL
-        /// granting only SYSTEM and Administrators access.
+        /// granting only SYSTEM and Administrators access. Runs once per process.
         /// </summary>
         public static void EnsureSecureStorage()
         {
             lock (SyncRoot)
             {
+                if (storageVerified)
+                {
+                    return;
+                }
+
                 string filePath = SettingsFilePath;
                 string directoryPath = Path.GetDirectoryName(filePath);
                 Directory.CreateDirectory(directoryPath);
@@ -103,6 +110,11 @@ namespace Sudolet
                 }
 
                 DirectoryInfo directory = new DirectoryInfo(directoryPath);
+                if ((directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new InvalidOperationException("The Sudolet data directory must not be a reparse point.");
+                }
+
                 DirectorySecurity existingDirectorySecurity = directory.GetAccessControl();
                 SecurityIdentifier directoryOwner = existingDirectorySecurity.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
                 if ((directoryOwner == null) || (!directoryOwner.Equals(system) && !directoryOwner.Equals(admins)))
@@ -123,29 +135,48 @@ namespace Sudolet
                 directorySecurity.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, inheritance, PropagationFlags.None, AccessControlType.Allow));
                 directory.SetAccessControl(directorySecurity);
 
-                if (File.Exists(filePath))
+                string temporaryPath = filePath + ".tmp";
+                if (File.Exists(temporaryPath))
                 {
-                    FileInfo file = new FileInfo(filePath);
-                    FileSecurity existingFileSecurity = file.GetAccessControl();
-                    SecurityIdentifier fileOwner = existingFileSecurity.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
-                    if ((fileOwner == null) || (!fileOwner.Equals(system) && !fileOwner.Equals(admins)))
-                    {
-                        if (!isSystem)
-                        {
-                            throw new InvalidOperationException("The Sudolet user list owner is not SYSTEM or Administrators.");
-                        }
-
-                        fileOwner = system;
-                    }
-
-                    FileSecurity fileSecurity = new FileSecurity();
-                    fileSecurity.SetOwner(fileOwner);
-                    fileSecurity.SetAccessRuleProtection(true, false);
-                    fileSecurity.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, AccessControlType.Allow));
-                    fileSecurity.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, AccessControlType.Allow));
-                    file.SetAccessControl(fileSecurity);
+                    File.Delete(temporaryPath);
                 }
+
+                HardenExistingFile(new FileInfo(filePath), system, admins, isSystem);
+                HardenExistingFile(new FileInfo(filePath + ".bak"), system, admins, isSystem);
+                storageVerified = true;
             }
+        }
+
+        private static void HardenExistingFile(FileInfo file, SecurityIdentifier system, SecurityIdentifier admins, bool isSystem)
+        {
+            if (!file.Exists)
+            {
+                return;
+            }
+
+            if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException("Sudolet data files must not be reparse points.");
+            }
+
+            FileSecurity existingFileSecurity = file.GetAccessControl();
+            SecurityIdentifier fileOwner = existingFileSecurity.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            if ((fileOwner == null) || (!fileOwner.Equals(system) && !fileOwner.Equals(admins)))
+            {
+                if (!isSystem)
+                {
+                    throw new InvalidOperationException("A Sudolet data file owner is not SYSTEM or Administrators.");
+                }
+
+                fileOwner = system;
+            }
+
+            FileSecurity fileSecurity = new FileSecurity();
+            fileSecurity.SetOwner(fileOwner);
+            fileSecurity.SetAccessRuleProtection(true, false);
+            fileSecurity.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, AccessControlType.Allow));
+            fileSecurity.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, AccessControlType.Allow));
+            file.SetAccessControl(fileSecurity);
         }
 
         /// <summary>
@@ -236,7 +267,7 @@ namespace Sudolet
                     if (expirationTime.HasValue)
                     {
                         // Choose the earlier of the two expiration times.
-                        this.AddedUsers[userSecurityIdentifier].ExpirationTime = DateTime.FromFileTime(Math.Min(expirationTime.Value.ToFileTime(), this.AddedUsers[userSecurityIdentifier].ExpirationTime.Value.ToFileTime()));
+                        this.AddedUsers[userSecurityIdentifier].ExpirationTime = DateTime.FromFileTimeUtc(Math.Min(expirationTime.Value.ToUniversalTime().ToFileTimeUtc(), this.AddedUsers[userSecurityIdentifier].ExpirationTime.Value.ToUniversalTime().ToFileTimeUtc()));
                     }
                     else
                     { // expirationTime doesn't have a value, but the currently-stored user does.
@@ -409,9 +440,19 @@ namespace Sudolet
             Directory.CreateDirectory(directoryPath);
 
             string temporaryPath = filePath + ".tmp";
-            File.WriteAllBytes(temporaryPath, ciphertextBytes);
+            if (File.Exists(temporaryPath))
+            {
+                File.Delete(temporaryPath);
+            }
+
             try
             {
+                using (FileStream stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(ciphertextBytes, 0, ciphertextBytes.Length);
+                    stream.Flush(true);
+                }
+
                 if (File.Exists(filePath))
                 {
                     File.Replace(temporaryPath, filePath, filePath + ".bak", true);
@@ -449,32 +490,66 @@ namespace Sudolet
                 EnsureSecureStorage();
             }
 
+            Exception primaryError;
             try
             {
-                byte[] ciphertextBytes = File.ReadAllBytes(filePath);
-                byte[] plaintextBytes = ProtectedData.Unprotect(ciphertextBytes, null, DataProtectionScope.LocalMachine);
-                EncryptedSettings deserializedSettings;
-                using (MemoryStream plaintextStream = new MemoryStream(plaintextBytes))
-                using (XmlTextReader reader = new XmlTextReader(plaintextStream))
-                {
-                    XmlSerializer serializer = EncryptedSettings.Serializer;
-                    lock (serializer)
-                    {
-                        deserializedSettings = (EncryptedSettings)serializer.Deserialize(reader);
-                    }
-                }
-
-                if (deserializedSettings == null || deserializedSettings.AddedUsers == null)
-                {
-                    throw new InvalidDataException("The Sudolet user list is empty or invalid.");
-                }
-
-                this.AddedUsers = deserializedSettings.AddedUsers;
+                this.AddedUsers = ReadUserList(filePath);
+                return;
             }
             catch (Exception exception)
             {
-                throw new InvalidDataException("The Sudolet user list could not be loaded.", exception);
+                primaryError = exception;
             }
+
+            string backupPath = filePath + ".bak";
+            if (File.Exists(backupPath))
+            {
+                try
+                {
+                    this.AddedUsers = ReadUserList(backupPath);
+                    try
+                    {
+                        ApplicationLog.WriteEvent(
+                            "The Sudolet user list was corrupt; recovered the previous backup.",
+                            EventID.DebugMessage,
+                            System.Diagnostics.EventLogEntryType.Warning);
+                    }
+                    catch (Exception)
+                    {
+                    }
+
+                    return;
+                }
+                catch (Exception backupError)
+                {
+                    throw new InvalidDataException("The Sudolet user list and its backup could not be loaded.", new AggregateException(primaryError, backupError));
+                }
+            }
+
+            throw new InvalidDataException("The Sudolet user list could not be loaded.", primaryError);
+        }
+
+        private static UserList ReadUserList(string path)
+        {
+            byte[] ciphertextBytes = File.ReadAllBytes(path);
+            byte[] plaintextBytes = ProtectedData.Unprotect(ciphertextBytes, null, DataProtectionScope.LocalMachine);
+            EncryptedSettings deserializedSettings;
+            using (MemoryStream plaintextStream = new MemoryStream(plaintextBytes))
+            using (XmlTextReader reader = new XmlTextReader(plaintextStream))
+            {
+                XmlSerializer serializer = EncryptedSettings.Serializer;
+                lock (serializer)
+                {
+                    deserializedSettings = (EncryptedSettings)serializer.Deserialize(reader);
+                }
+            }
+
+            if (deserializedSettings == null || deserializedSettings.AddedUsers == null)
+            {
+                throw new InvalidDataException("The Sudolet user list is empty or invalid.");
+            }
+
+            return deserializedSettings.AddedUsers;
         }
 
         /*

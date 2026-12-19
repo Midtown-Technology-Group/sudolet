@@ -151,45 +151,52 @@ namespace LsaLogonSessions
             int returnLength = 0;
             SecurityIdentifier[] returnArray = null;
 
-            // Get the size of the memory chunk that we need in order to retrieve the TOKEN_GROUPS structure.
-            bool nativeReturnValue = NativeMethods.GetTokenInformation(tokenHandle, TOKEN_INFORMATION_CLASS.TokenGroups, IntPtr.Zero, returnLength, out returnLength);
-
-            int lastError = Marshal.GetLastWin32Error();
-
-            if (returnLength > 0)
+            NativeMethods.GetTokenInformation(tokenHandle, TOKEN_INFORMATION_CLASS.TokenGroups, IntPtr.Zero, returnLength, out returnLength);
+            if (returnLength <= 0)
             {
-                // Allocate enough memory to store a TOKEN_GROUPS structure.
-                IntPtr tokenInfo = Marshal.AllocHGlobal(returnLength);
+                return null;
+            }
 
-                // Get the TOKEN_GROUPS structure for the token.
-                nativeReturnValue = NativeMethods.GetTokenInformation(tokenHandle, TOKEN_INFORMATION_CLASS.TokenGroups, tokenInfo, returnLength, out returnLength);
-
-                lastError = Marshal.GetLastWin32Error();
-
-                if (nativeReturnValue)
+            IntPtr tokenInfo = Marshal.AllocHGlobal(returnLength);
+            try
+            {
+                bool nativeReturnValue = NativeMethods.GetTokenInformation(tokenHandle, TOKEN_INFORMATION_CLASS.TokenGroups, tokenInfo, returnLength, out returnLength);
+                if (!nativeReturnValue)
                 {
-                    TOKEN_GROUPS tokenGroups = (TOKEN_GROUPS)Marshal.PtrToStructure(tokenInfo, typeof(TOKEN_GROUPS));
-                    returnArray = new SecurityIdentifier[tokenGroups.GroupCount];
-                    uint groupCount = tokenGroups.GroupCount;
-
-                    IntPtr currentItem = new IntPtr(tokenInfo.ToInt64() + Marshal.SizeOf(typeof(TOKEN_GROUPS)) - Marshal.SizeOf(typeof(IntPtr)));
-                    int sidAndAttrSize = Marshal.SizeOf(new SID_AND_ATTRIBUTES());
-                    for (int i = 0; i < groupCount; i++)
-                    {
-                        SID_AND_ATTRIBUTES sidAndAttributes = (SID_AND_ATTRIBUTES)Marshal.PtrToStructure(new IntPtr(tokenInfo.ToInt64() + i * sidAndAttrSize + IntPtr.Size), typeof(SID_AND_ATTRIBUTES));
-
-                        IntPtr pstr = IntPtr.Zero;
-                        NativeMethods.ConvertSidToStringSid(sidAndAttributes.Sid, out pstr);
-                        string sidString = Marshal.PtrToStringAuto(pstr);
-                        NativeMethods.LocalFree(pstr);
-
-                        returnArray[i] = new SecurityIdentifier(sidString);
-                        currentItem = new IntPtr(currentItem.ToInt64() + Marshal.SizeOf(typeof(SID_AND_ATTRIBUTES)));
-                    }
-
+                    return null;
                 }
 
-                // Free the memory that we allocated earlier for the TOKEN_GROUPS structure.
+                TOKEN_GROUPS tokenGroups = (TOKEN_GROUPS)Marshal.PtrToStructure(tokenInfo, typeof(TOKEN_GROUPS));
+                returnArray = new SecurityIdentifier[tokenGroups.GroupCount];
+                uint groupCount = tokenGroups.GroupCount;
+                int sidAndAttrSize = Marshal.SizeOf(new SID_AND_ATTRIBUTES());
+                for (int i = 0; i < groupCount; i++)
+                {
+                    SID_AND_ATTRIBUTES sidAndAttributes = (SID_AND_ATTRIBUTES)Marshal.PtrToStructure(new IntPtr(tokenInfo.ToInt64() + i * sidAndAttrSize + IntPtr.Size), typeof(SID_AND_ATTRIBUTES));
+
+                    if (sidAndAttributes.Sid == IntPtr.Zero || !NativeMethods.ConvertSidToStringSid(sidAndAttributes.Sid, out IntPtr pstr))
+                    {
+                        returnArray[i] = null;
+                        continue;
+                    }
+
+                    try
+                    {
+                        string sidString = Marshal.PtrToStringUni(pstr);
+                        returnArray[i] = (sidString == null) ? null : new SecurityIdentifier(sidString);
+                    }
+                    finally
+                    {
+                        NativeMethods.LocalFree(pstr);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+            finally
+            {
                 Marshal.FreeHGlobal(tokenInfo);
             }
 

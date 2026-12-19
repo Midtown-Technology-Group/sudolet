@@ -64,47 +64,35 @@ namespace Sudolet
                 name = identity.User?.Value;
             }
 
-            bool isRestricted = false;
+            if (identity.User == null)
+            {
+                return null;
+            }
+
+            bool isRestricted;
+            SecurityIdentifier[] tokenGroups;
             try
             {
                 isRestricted = IsTokenRestricted(identity.Token);
-            }
-            catch (Exception)
-            {
-            }
-
-            HashSet<SecurityIdentifier> groups = new HashSet<SecurityIdentifier>();
-            SecurityIdentifier[] tokenGroups = null;
-            try
-            {
                 tokenGroups = LsaLogonSessions.LogonSessions.GetGroupMemberships(identity.Token);
             }
             catch (Exception)
             {
-                tokenGroups = null;
+                return null;
             }
 
-            if (tokenGroups != null && tokenGroups.Length > 0)
+            if (tokenGroups == null)
             {
-                foreach (SecurityIdentifier groupSid in tokenGroups)
-                {
-                    if (groupSid != null)
-                    {
-                        groups.Add(groupSid);
-                    }
-                }
+                // Fail closed rather than using WindowsIdentity.Groups, which omits deny-only groups.
+                return null;
             }
-            else if (identity.Groups != null)
+
+            HashSet<SecurityIdentifier> groups = new HashSet<SecurityIdentifier>();
+            foreach (SecurityIdentifier groupSid in tokenGroups)
             {
-                foreach (IdentityReference group in identity.Groups)
+                if (groupSid != null)
                 {
-                    try
-                    {
-                        groups.Add((SecurityIdentifier)group.Translate(typeof(SecurityIdentifier)));
-                    }
-                    catch (Exception)
-                    {
-                    }
+                    groups.Add(groupSid);
                 }
             }
 

@@ -151,7 +151,12 @@ namespace Sudolet
         public DateTime? ExpirationTime
         {
             get { return this.expirationDateTime; }
-            set { this.expirationDateTime = value; }
+            set
+            {
+                this.expirationDateTime = value.HasValue
+                    ? (value.Value.Kind == DateTimeKind.Utc ? value.Value : value.Value.ToUniversalTime())
+                    : value;
+            }
         }
 
         /// <summary>

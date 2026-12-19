@@ -58,12 +58,41 @@ namespace Sudolet.IntegrationTests
 
         public static IntPtr CreateRestricted(IntPtr token)
         {
-            if (!CreateRestrictedToken(token, DisableMaxPrivilege, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out IntPtr restricted))
+            SecurityIdentifier restrictingSid = new SecurityIdentifier("S-1-5-4");
+            byte[] sidBytes = new byte[restrictingSid.BinaryLength];
+            restrictingSid.GetBinaryForm(sidBytes, 0);
+            IntPtr sidPointer = Marshal.AllocHGlobal(sidBytes.Length);
+            IntPtr arrayPointer = Marshal.AllocHGlobal(Marshal.SizeOf<SID_AND_ATTRIBUTES>());
+            try
             {
-                throw new InvalidOperationException("CreateRestrictedToken failed with error " + Marshal.GetLastWin32Error() + ".");
-            }
+                Marshal.Copy(sidBytes, 0, sidPointer, sidBytes.Length);
+                SID_AND_ATTRIBUTES entry = new SID_AND_ATTRIBUTES { Sid = sidPointer, Attributes = 0 };
+                Marshal.StructureToPtr(entry, arrayPointer, false);
+                if (!CreateRestrictedToken(token, DisableMaxPrivilege, 0, IntPtr.Zero, 0, IntPtr.Zero, 1, arrayPointer, out IntPtr restricted))
+                {
+                    throw new InvalidOperationException("CreateRestrictedToken failed with error " + Marshal.GetLastWin32Error() + ".");
+                }
 
-            return restricted;
+                return restricted;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(arrayPointer);
+                Marshal.FreeHGlobal(sidPointer);
+            }
+        }
+
+        public static SecurityIdentifier GetTokenUserSid(IntPtr token)
+        {
+            SecurityIdentifier? sid = null;
+            RunAs(token, () =>
+            {
+                using (WindowsIdentity current = WindowsIdentity.GetCurrent())
+                {
+                    sid = current.User;
+                }
+            });
+            return sid ?? throw new InvalidOperationException("Unable to determine token user SID.");
         }
 
         public static void RunAs(IntPtr token, Action action)
@@ -163,6 +192,14 @@ namespace Sudolet.IntegrationTests
 
             [MarshalAs(UnmanagedType.LPWStr)]
             public string? scriptPath;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SID_AND_ATTRIBUTES
+        {
+            public IntPtr Sid;
+
+            public uint Attributes;
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

@@ -213,79 +213,95 @@ namespace Sudolet
 
             try
             {
+                List<User> expiredUsers;
                 lock (EncryptedSettings.SyncRoot)
                 {
                     EncryptedSettings encryptedSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
-                    User[] expiredUsers = encryptedSettings.GetExpiredUsers();
+                    User[] expired = encryptedSettings.GetExpiredUsers();
+                    expiredUsers = (expired == null) ? new List<User>() : new List<User>(expired);
+                }
 
-                    if (expiredUsers != null)
+                foreach (User prin in expiredUsers)
+                {
+                    UserIdentitySnapshot userSnapshot = null;
+                    int sendToSessionId = 0;
+                    int[] currentSessionIds = LsaLogonSessions.LogonSessions.GetLoggedOnUserSessionIds();
+                    if (currentSessionIds != null)
                     {
-                        foreach (User prin in expiredUsers)
+                        foreach (int sessionId in currentSessionIds)
                         {
-                            UserIdentitySnapshot userSnapshot = null;
-                            int response = 0;
-                            int sendToSessionId = 0;
-                            bool performRemoval = true;
-                            int[] currentSessionIds = LsaLogonSessions.LogonSessions.GetLoggedOnUserSessionIds();
-                            if (currentSessionIds != null)
+                            SecurityIdentifier sessionSid = LsaLogonSessions.LogonSessions.GetSidForSessionId(sessionId);
+                            if ((sessionSid != null) && sessionSid.Equals(prin.Sid))
                             {
-                                foreach (int sessionId in currentSessionIds)
-                                {
-                                    SecurityIdentifier sessionSid = LsaLogonSessions.LogonSessions.GetSidForSessionId(sessionId);
-                                    if ((sessionSid != null) && sessionSid.Equals(prin.Sid))
-                                    {
-                                        sendToSessionId = sessionId;
-                                    }
-
-                                    using (WindowsIdentity sessionIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId))
-                                    {
-                                        if ((sessionIdentity != null) && (sessionIdentity.User != null) && sessionIdentity.User.Equals(prin.Sid))
-                                        {
-                                            userSnapshot = UserIdentitySnapshot.Capture(sessionIdentity);
-                                        }
-                                    }
-                                }
+                                sendToSessionId = sessionId;
                             }
 
-                            if ((Settings.RenewalsAllowed > 0) && (prin.RenewalsUsed < Settings.RenewalsAllowed) && (sendToSessionId > 0))
+                            using (WindowsIdentity sessionIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId))
                             {
-                                // TODO: Might want something other than a hard 30 seconds here.
-                                int returnValue = LsaLogonSessions.LogonSessions.SendMessageToSession(sendToSessionId, Properties.Resources.RenewalAllowed, (MB_YESNO + MB_ICONINFORMATION + MB_DEFBUTTON2), 30, out response);
-                                switch (response)
+                                if ((sessionIdentity != null) && (sessionIdentity.User != null) && sessionIdentity.User.Equals(prin.Sid))
                                 {
-                                    case ID_YES:
-                                        int timeoutMinutes = AdminGroupManipulator.GetTimeoutForUser(userSnapshot);
-                                        encryptedSettings.AddedUsers[prin.Sid].ExpirationTime = DateTime.UtcNow.AddMinutes(timeoutMinutes);
-                                        encryptedSettings.AddedUsers[prin.Sid].RenewalsUsed++;
-                                        encryptedSettings.Save();
-                                        performRemoval = false;
-                                        break;
-                                }
-                            }
-
-                            if (performRemoval)
-                            {
-                                LocalAdministratorGroup.RemoveUser(prin.Sid, RemovalReason.Timeout);
-
-                                if ((Settings.EndRemoteSessionsUponExpiration) && (!string.IsNullOrEmpty(prin.RemoteAddress)))
-                                {
-                                    string userName = prin.Name;
-                                    while (userName.LastIndexOf("\\") >= 0)
-                                    {
-                                        userName = userName.Substring(userName.LastIndexOf("\\") + 1);
-                                    }
-
-                                    // TODO: Log this return code if it's not a success?
-                                    int returnCode = 0;
-                                    if (!string.IsNullOrEmpty(userName))
-                                    {
-                                        returnCode = LocalAdministratorGroup.EndNetworkSession(string.Format(@"\\{0}", prin.RemoteAddress), userName);
-                                    }
+                                    userSnapshot = UserIdentitySnapshot.Capture(sessionIdentity);
                                 }
                             }
                         }
                     }
 
+                    bool renewed = false;
+                    if ((Settings.RenewalsAllowed > 0) && (prin.RenewalsUsed < Settings.RenewalsAllowed) && (sendToSessionId > 0))
+                    {
+                        // TODO: Might want something other than a hard 30 seconds here.
+                        LsaLogonSessions.LogonSessions.SendMessageToSession(sendToSessionId, Properties.Resources.RenewalAllowed, (MB_YESNO + MB_ICONINFORMATION + MB_DEFBUTTON2), 30, out int response);
+                        if (response == ID_YES)
+                        {
+                            lock (EncryptedSettings.SyncRoot)
+                            {
+                                try
+                                {
+                                    EncryptedSettings latestSettings = new EncryptedSettings(EncryptedSettings.SettingsFilePath);
+                                    if (latestSettings.ContainsSID(prin.Sid))
+                                    {
+                                        int timeoutMinutes = AdminGroupManipulator.GetTimeoutForUser(userSnapshot);
+                                        latestSettings.AddedUsers[prin.Sid].ExpirationTime = DateTime.UtcNow.AddMinutes(timeoutMinutes);
+                                        latestSettings.AddedUsers[prin.Sid].RenewalsUsed++;
+                                        latestSettings.Save();
+                                        renewed = true;
+                                    }
+                                }
+                                catch (Exception exception)
+                                {
+                                    ApplicationLog.WriteEvent(
+                                        string.Format("Unable to renew administrator rights for {0}: {1}: {2}", prin.Sid, exception.GetType().Name, exception.Message),
+                                        EventID.DebugMessage,
+                                        System.Diagnostics.EventLogEntryType.Error);
+                                }
+                            }
+                        }
+                    }
+
+                    if (!renewed)
+                    {
+                        LocalAdministratorGroup.RemoveUser(prin.Sid, RemovalReason.Timeout);
+
+                        if ((Settings.EndRemoteSessionsUponExpiration) && (!string.IsNullOrEmpty(prin.RemoteAddress)))
+                        {
+                            string userName = prin.Name;
+                            while (userName.LastIndexOf("\\") >= 0)
+                            {
+                                userName = userName.Substring(userName.LastIndexOf("\\") + 1);
+                            }
+
+                            // TODO: Log this return code if it's not a success?
+                            int returnCode = 0;
+                            if (!string.IsNullOrEmpty(userName))
+                            {
+                                returnCode = LocalAdministratorGroup.EndNetworkSession(string.Format(@"\\{0}", prin.RemoteAddress), userName);
+                            }
+                        }
+                    }
+                }
+
+                lock (EncryptedSettings.SyncRoot)
+                {
                     LocalAdministratorGroup.ValidateAllAddedUsers();
                 }
 
