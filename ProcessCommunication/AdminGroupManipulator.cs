@@ -63,7 +63,9 @@ namespace Sudolet
             System.Text.StringBuilder builder = new System.Text.StringBuilder(value.Length);
             foreach (char character in value.Trim())
             {
-                builder.Append(char.IsControl(character) ? ' ' : character);
+                bool unsafeCharacter = char.IsControl(character)
+                    || (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(character) == System.Globalization.UnicodeCategory.Format);
+                builder.Append(unsafeCharacter ? ' ' : character);
             }
 
             return builder.ToString();

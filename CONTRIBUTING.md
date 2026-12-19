@@ -12,7 +12,10 @@ under the same license.
   local-user, Administrators-group, and ProgramData storage tests. The
   installed-service test additionally needs a published `SudoletService.exe`
   registered as service `Sudolet` and `SUDOLET_RUN_SERVICE_E2E=1`; see
-  `.github/workflows/ci.yml` for the exact runner sequence.
+  `.github/workflows/ci.yml` for the exact runner sequence. These tests use
+  the real `C:\ProgramData\Sudolet` store and create/delete local users and
+  Administrators group entries; run them only on a disposable Windows VM or
+  runner, never on a workstation with Sudolet installed.
 - Keep the UI view-model and other testable logic in platform-neutral projects
   when practical.
 - Changes touching IPC, impersonation, ACLs, registry policy, or service
