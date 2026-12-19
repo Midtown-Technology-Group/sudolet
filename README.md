@@ -14,10 +14,11 @@ by Sinclair Community College or the Make Me Admin maintainers.
 ## Status
 
 Milestone 1 (modernization and IPC hardening) builds cleanly with zero warnings,
-and the UI view-model tests pass. This is **not yet production-ready**: there is
-no Windows runtime test evidence yet, and the WiX installer/signing/release
-pipeline still needs to be rebuilt for the .NET 10 payloads. See
-[docs/ROADMAP.md](docs/ROADMAP.md).
+the UI view-model tests pass, and Windows integration tests run on GitHub-hosted
+`windows-2025` runners (in-process pipe/ACL/user tests and storage ACL tests).
+This is **not yet production-ready**: a real installed service, domain/RDP/UAC
+flows, the WiX installer, signing, and release pipeline still need Windows VM
+validation. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Implemented:
 - .NET 10 (`net10.0-windows`), x64, SDK-style projects.
@@ -26,14 +27,19 @@ Implemented:
   prompts.
 - Windows service (`SudoletService.exe`, service name `Sudolet`) with named-pipe
   JSON IPC replacing WCF. The remote UI/TCP feature has been removed.
-- Pipe hardening: explicit pipe ACL (SYSTEM, Administrators, INTERACTIVE read/write
-  only), `FirstPipeInstance`, pre-armed listeners, bounded reads with timeouts,
-  source-generated JSON, interactive-local-logon checks (rejects `S-1-5-14`
-  remote-interactive logons), and client verification of the server executable
-  path.
-- Caller impersonation is captured into an immutable `UserIdentitySnapshot` and
-  reverted (fail-fast if `RevertToSelf` fails) before any privileged work runs as
-  SYSTEM.
+- Pipe hardening: explicit pipe ACL (SYSTEM, Administrators, INTERACTIVE
+  minimal read/write/read-permissions), SYNCHRONIZE, `FirstPipeInstance`,
+  pre-armed listeners, bounded reads with timeouts, source-generated JSON,
+  interactive-local-logon checks (rejects `S-1-5-14` remote-interactive logons
+  and restricted tokens), and client verification of the SYSTEM pipe owner.
+- Caller impersonation is captured into an immutable `UserIdentitySnapshot`
+  (all token groups including deny-only; revert fail-fast if `RevertToSelf`
+  fails) before any privileged work runs as SYSTEM. Deny-list entries fail
+  closed, grant/remove operations are serialized with rollback, and reason
+  policy is enforced by the service.
+- Storage ACL hardening and atomic backup writes for `%ProgramData%\Sudolet`,
+  expiry timestamps in UTC, non-overlapping expiry timer, startup reconciliation,
+  pipe-start retry, and shutdown cleanup.
 - US English UI strings; upstream da/de/fr resource files are not yet ported to
   the new WPF UI.
 - Dependency-free syslog transport replacing `SyslogNet.Client`.
@@ -64,6 +70,7 @@ integration tests must run on a Windows host.
 | `Sudolet.UI/` | WPF UI (`SudoletUI.exe`): status card, grant/remove actions, reason dialog, credential prompt. |
 | `Sudolet.UI.Core/` | Platform-neutral view-model, strings, and adapter interfaces. |
 | `Sudolet.UI.Core.Tests/` | xUnit tests for the UI view-model. |
+| `Sudolet.IntegrationTests/` | Windows-only integration tests (pipe ACL/owner, token gating, grant/remove/double-grant, storage ACL/atomic save), run on GitHub Actions. |
 | `ProcessCommunication/` | Named-pipe server/client, admin-group manipulator, local Administrators group operations. |
 | `Settings/` | Registry-backed policy/preference settings and `UserIdentitySnapshot`. |
 | `UserList/` | Encrypted list of temporarily elevated users and expiration times. |

@@ -846,6 +846,11 @@ namespace Sudolet
             return UserIsAuthorized(userIdentity, Settings.AutomaticAddAllowed, Settings.AutomaticAddDenied);
         }
 
+        public static bool UserIsAuthorizedForAutomatic(UserIdentitySnapshot userIdentity)
+        {
+            return UserIsAuthorized(userIdentity, Settings.AutomaticAddAllowed, Settings.AutomaticAddDenied);
+        }
+
         /// <summary>
         /// Determines whether the given user is authorized to obtain administrator rights.
         /// </summary>

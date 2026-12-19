@@ -21,27 +21,40 @@ Server (`AdminGroupPipeServer`):
   `PipeOptions.FirstPipeInstance`; the service fails to start if the name is
   already squatted.
 - DACL grants `SYSTEM` and `BUILTIN\Administrators` full control and
-  `NT AUTHORITY\INTERACTIVE` only `ReadData`, `WriteData`, `ReadAttributes`, and
-  `Synchronize` (no instance creation).
+  `NT AUTHORITY\INTERACTIVE` only `ReadData`, `WriteData`, `ReadAttributes`,
+  `ReadPermissions`, and `Synchronize` (no instance creation). The client asks
+  for exactly those rights so a standard user can open the pipe.
 - Reads at most 4096 bytes per request with a 2-second timeout; writes at most a
   bounded response.
 - Captures the client identity while impersonating (`ImpersonateNamedPipeClient`),
   copies the SID, name, and group SIDs into an immutable `UserIdentitySnapshot`,
   and calls `RevertToSelf`. `RevertToSelf` failure terminates the process
   (`Environment.FailFast`) instead of continuing with a borrower token.
-- Rejects non-interactive tokens and remote-interactive (`S-1-5-14`) tokens, so
-  RDP sessions cannot use the pipe.
+- Captures all token groups (including deny-only groups) from the impersonation
+  token, records whether the token is restricted (`IsTokenRestricted`), and
+  rejects non-interactive, remote-interactive (`S-1-5-14`), and restricted
+  tokens.
 - Dispatches all work after reversion, as `SYSTEM`, using the captured snapshot
   for authorization and the local Administrators group change. The session is
   derived from the authenticated token, not from a client-supplied session ID.
-- Allowed methods: `AddUserToAdministratorsGroup`,
-  `RemoveUserFromAdministratorsGroup`, `UserIsInList`,
-  `UserIsAuthorizedLocally`.
+- Allowed methods: `AddUserToAdministratorsGroup` (with a reason validated
+  against policy in the service), `RemoveUserFromAdministratorsGroup` (accepts
+  only `UserRequest` and only removes tracked users), `UserIsInList`,
+  `UserIsAuthorizedLocally`. Add returns an `ElevationStatus`
+  (`Granted`, `AlreadyAdmin`, `Denied`, `Failed`, `ReasonRequired`).
+- Granting the same user twice is serialized under one store lock: an existing
+  tracked user keeps the earlier expiry, an untracked direct administrator is
+  reported as `AlreadyAdmin` without being claimed, and a failed group add rolls
+  back only the entry created by that call.
+- Failed pipe startup leaves the failed server instance disposed cleanly; the
+  service retries pipe startup in the background while the expiry timer runs.
 
 Client (`AdminGroupClient`):
-- Connects with a 3-second timeout.
-- Verifies the pipe server process is the `SudoletService.exe` located beside the
-  client executable, so a standard user cannot squat the pipe with a fake server.
+- Connects with a 3-second timeout using exact pipe access rights and
+  `PipeOptions.Asynchronous` (45-second request timeout).
+- Verifies that the pipe owner is `NT AUTHORITY\SYSTEM`
+  (`SystemPipeOwnerVerifier`), which a standard user cannot spoof via pipe
+  squatting. Tests can inject `IServerVerifier`.
 - Reads a bounded response and surfaces only structured error codes.
 
 ## Authorization and expiry
@@ -50,19 +63,33 @@ Client (`AdminGroupClient`):
   matched against the captured user SID and token group SIDs. Denied entries
   always win; an empty allowed list grants nobody access, while an unset allowed
   list (null) permits all non-denied users.
-- Temporary membership is stored in the encrypted user list and removed on
-  timeout, logoff (when configured), service stop, or user request.
+- Denied entries fail closed: an unresolvable deny-list entry denies the request
+  rather than being skipped.
+- Temporary membership is stored in the encrypted user list (expiry timestamps
+  are UTC), written atomically with a `.bak` backup, and removed on timeout,
+  logoff (when configured), service stop/shutdown, or user request.
+- `%ProgramData%\Sudolet` is created or repaired with a protected ACL granting
+  only SYSTEM and Administrators; untrusted owners are refused outside SYSTEM.
+- The expiry timer is non-overlapping and all read-modify-write operations on
+  the user list share `EncryptedSettings.SyncRoot`.
 - `ValidateAllAddedUsers` reconciles the stored list with actual Administrators
   group membership and removes/re-adds according to policy.
+- WTS logoff after timeout only runs for `Timeout` removals and only when a
+  valid session ID was found (never session 0).
 
 ## Known gaps and runtime risks
 
-- No Windows runtime or VM end-to-end test has been executed yet; only the Linux
-  cross-build and view-model unit tests are proven. In particular, the client
-  server-path check and pipe ACL behavior for standard users need validation on a
-  domain-joined Windows 10/11 host.
-- `ValidateAllAddedUsers` and expiry code retain upstream behavior; review
-  handle lifetimes and REMOTE policy semantics when Windows testing begins.
+- Windows integration tests run on GitHub-hosted `windows-2025` runners (elevated
+  `runneradmin`, interactive console session) against an in-process pipe server
+  and live local user/Administrators group operations. A real installed service,
+  domain controller, non-elevated interactive desktop, RDP, UAC prompt, and
+  credential UI still need a Windows 10/11 VM test matrix.
+- Authentication (`RequireAuthenticationForPrivileges`) is still enforced in the
+  UI process; a direct pipe client can bypass the credential prompt. Reason
+  policy is enforced by the service. A protocol-v2 credential proof is planned.
+- `ValidateAllAddedUsers` and expiry code retain upstream remote-session logic;
+  review handle lifetimes and REMOTE policy semantics when Windows testing
+  continues.
 - MSI packaging, service installation, Event Log source creation, code signing,
   and release automation are not yet rebuilt for Sudolet/.NET 10.
 - UAC interception and the shell launcher are roadmap items, not present in this

@@ -480,24 +480,12 @@ namespace Sudolet
                         else
                         { // The user's rights never expire.
 
-                            // Get a WindowsIdentity object for the user matching the added user SID.
-                            WindowsIdentity sessionIdentity = null;
-                            WindowsIdentity userIdentity = null;
-                            int[] loggedOnSessionIDs = LsaLogonSessions.LogonSessions.GetLoggedOnUserSessionIds();
-                            foreach (int sessionId in loggedOnSessionIDs)
-                            {
-                                sessionIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId);
-                                if ((sessionIdentity != null) && sessionIdentity.User.Equals(addedUserList[i]))
-                                {
-                                    userIdentity = sessionIdentity;
-                                    break;
-                                }
-                            }
+                            UserIdentitySnapshot userSnapshot = GetSessionIdentitySnapshot(addedUserList[i]);
 
                             if (
                                 (Settings.AutomaticAddAllowed != null) &&
                                 (Settings.AutomaticAddAllowed.Length > 0) &&
-                                (Settings.UserIsAuthorizedForAutomatic(userIdentity))
+                                (Settings.UserIsAuthorizedForAutomatic(userSnapshot))
                                )
                             { // The user is an automatically-added user.
 
@@ -544,24 +532,12 @@ namespace Sudolet
                         else
                         { // The user's rights never expire.
 
-                            // Get a WindowsIdentity object for the user matching the added user SID.
-                            WindowsIdentity sessionIdentity = null;
-                            WindowsIdentity userIdentity = null;
-                            int[] loggedOnSessionIDs = LsaLogonSessions.LogonSessions.GetLoggedOnUserSessionIds();
-                            foreach (int sessionId in loggedOnSessionIDs)
-                            {
-                                sessionIdentity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId);
-                                if ((sessionIdentity != null) && sessionIdentity.User.Equals(addedUserList[i]))
-                                {
-                                    userIdentity = sessionIdentity;
-                                    break;
-                                }
-                            }
+                            UserIdentitySnapshot userSnapshot = GetSessionIdentitySnapshot(addedUserList[i]);
 
                             if (
                                 (Settings.AutomaticAddAllowed != null) &&
                                 (Settings.AutomaticAddAllowed.Length > 0) &&
-                                (Settings.UserIsAuthorizedForAutomatic(userIdentity))
+                                (Settings.UserIsAuthorizedForAutomatic(userSnapshot))
                                )
                             { // The user is an automatically-added user.
 
@@ -587,6 +563,28 @@ namespace Sudolet
             }
         }
 
+
+        private static UserIdentitySnapshot GetSessionIdentitySnapshot(SecurityIdentifier sid)
+        {
+            int[] loggedOnSessionIDs = LsaLogonSessions.LogonSessions.GetLoggedOnUserSessionIds();
+            if (loggedOnSessionIDs == null)
+            {
+                return null;
+            }
+
+            foreach (int sessionId in loggedOnSessionIDs)
+            {
+                using (WindowsIdentity identity = LsaLogonSessions.LogonSessions.GetWindowsIdentityForSessionId(sessionId))
+                {
+                    if ((identity != null) && (identity.User != null) && identity.User.Equals(sid))
+                    {
+                        return UserIdentitySnapshot.Capture(identity);
+                    }
+                }
+            }
+
+            return null;
+        }
 
         /// <summary>
         /// Gets the human-friendly account name corresponding to a given

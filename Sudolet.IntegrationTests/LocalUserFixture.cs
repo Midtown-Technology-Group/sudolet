@@ -1,7 +1,6 @@
 namespace Sudolet.IntegrationTests
 {
     using System;
-    using System.Diagnostics;
     using System.Runtime.InteropServices;
     using System.Security.Principal;
     using Microsoft.Win32.SafeHandles;
@@ -13,6 +12,10 @@ namespace Sudolet.IntegrationTests
         public const int Logon32LogonBatch = 4;
         private const int Logon32ProviderDefault = 0;
         private const uint DisableMaxPrivilege = 0x00000001;
+        private const uint UserPrivUser = 1;
+        private const uint UserFlagsScript = 1;
+        private const uint ErrorMemberInAlias = 1378;
+        private const uint ErrorMemberNotInAlias = 1376;
 
         private bool disposed;
 
@@ -20,7 +23,23 @@ namespace Sudolet.IntegrationTests
         {
             this.UserName = "SudoletTest" + Guid.NewGuid().ToString("N").Substring(0, 8);
             this.Password = "Sl!" + Guid.NewGuid().ToString("N") + "a9Z";
-            RunNet("user", this.UserName, this.Password, "/add", "/expires:never");
+            USER_INFO_1 info = new USER_INFO_1
+            {
+                name = this.UserName,
+                password = this.Password,
+                passwordAge = 0,
+                privilege = UserPrivUser,
+                homeDir = null,
+                comment = "Temporary Sudolet integration-test account.",
+                flags = UserFlagsScript,
+                scriptPath = null,
+            };
+
+            uint result = NetUserAdd(null, 1, ref info, out _);
+            if (result != 0)
+            {
+                throw new InvalidOperationException("NetUserAdd failed with error " + result + ".");
+            }
         }
 
         public string UserName { get; }
@@ -57,33 +76,55 @@ namespace Sudolet.IntegrationTests
 
         public static void AddToAdministrators(string userName)
         {
-            RunNet("localgroup", "Administrators", userName, "/add");
+            LOCALGROUP_MEMBERS_INFO_3 info = new LOCALGROUP_MEMBERS_INFO_3 { domainandname = userName };
+            uint result = NetLocalGroupAddMembers(null, "Administrators", 3, ref info, 1);
+            if (result != 0 && result != ErrorMemberInAlias)
+            {
+                throw new InvalidOperationException("NetLocalGroupAddMembers failed with error " + result + ".");
+            }
         }
 
         public static void RemoveFromAdministrators(string userName)
         {
-            RunNetIgnoringFailure("localgroup", "Administrators", userName, "/delete");
+            LOCALGROUP_MEMBERS_INFO_3 info = new LOCALGROUP_MEMBERS_INFO_3 { domainandname = userName };
+            uint result = NetLocalGroupDelMembers(null, "Administrators", 3, ref info, 1);
+            if (result != 0 && result != ErrorMemberNotInAlias)
+            {
+                // Best effort cleanup.
+            }
         }
 
         public bool IsInAdministrators(string userName)
         {
-            ProcessStartInfo startInfo = new ProcessStartInfo("cmd.exe", "/c net localgroup Administrators")
+            IntPtr buffer = IntPtr.Zero;
+            try
             {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-            };
-            using (Process? process = Process.Start(startInfo))
-            {
-                if (process == null)
+                uint result = NetLocalGroupGetMembers(null, "Administrators", 3, out buffer, -1, out uint entriesRead, out _, out _);
+                if (result != 0)
                 {
                     return false;
                 }
 
-                string output = process.StandardOutput.ReadToEnd();
-                process.WaitForExit();
-                return output.IndexOf(userName, StringComparison.OrdinalIgnoreCase) >= 0;
+                int pointerSize = IntPtr.Size;
+                for (int i = 0; i < entriesRead; i++)
+                {
+                    IntPtr entry = IntPtr.Add(buffer, i * pointerSize);
+                    IntPtr namePointer = Marshal.ReadIntPtr(entry);
+                    string? member = Marshal.PtrToStringUni(namePointer);
+                    if (member != null && (member.Equals(userName, StringComparison.OrdinalIgnoreCase) || member.EndsWith("\\" + userName, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+            finally
+            {
+                if (buffer != IntPtr.Zero)
+                {
+                    NetApiBufferFree(buffer);
+                }
             }
         }
 
@@ -96,53 +137,58 @@ namespace Sudolet.IntegrationTests
 
             this.disposed = true;
             RemoveFromAdministrators(this.UserName);
-            RunNetIgnoringFailure("user", this.UserName, "/delete");
+            NetUserDel(null, this.UserName);
         }
 
-        private static void RunNet(params string[] arguments)
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct USER_INFO_1
         {
-            RunNetCore(false, arguments);
+            [MarshalAs(UnmanagedType.LPWStr)]
+            public string name;
+
+            [MarshalAs(UnmanagedType.LPWStr)]
+            public string password;
+
+            public uint passwordAge;
+
+            public uint privilege;
+
+            [MarshalAs(UnmanagedType.LPWStr)]
+            public string? homeDir;
+
+            [MarshalAs(UnmanagedType.LPWStr)]
+            public string? comment;
+
+            public uint flags;
+
+            [MarshalAs(UnmanagedType.LPWStr)]
+            public string? scriptPath;
         }
 
-        private static void RunNetIgnoringFailure(params string[] arguments)
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct LOCALGROUP_MEMBERS_INFO_3
         {
-            RunNetCore(true, arguments);
+            [MarshalAs(UnmanagedType.LPWStr)]
+            public string domainandname;
         }
 
-        private static void RunNetCore(bool ignoreFailure, params string[] arguments)
-        {
-            ProcessStartInfo startInfo = new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory, "net.exe"))
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-            };
-            foreach (string argument in arguments)
-            {
-                startInfo.ArgumentList.Add(argument);
-            }
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint NetUserAdd(string? servername, int level, ref USER_INFO_1 buffer, out uint parameterError);
 
-            using (Process? process = Process.Start(startInfo))
-            {
-                if (process == null)
-                {
-                    if (!ignoreFailure)
-                    {
-                        throw new InvalidOperationException("Unable to start net.exe.");
-                    }
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint NetUserDel(string? servername, string username);
 
-                    return;
-                }
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint NetLocalGroupAddMembers(string? servername, string groupname, int level, ref LOCALGROUP_MEMBERS_INFO_3 buffer, int totalEntries);
 
-                string standardError = process.StandardError.ReadToEnd();
-                process.WaitForExit();
-                if (process.ExitCode != 0 && !ignoreFailure)
-                {
-                    throw new InvalidOperationException("net " + arguments[0] + " failed with exit code " + process.ExitCode + ": " + standardError.Trim());
-                }
-            }
-        }
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint NetLocalGroupDelMembers(string? servername, string groupname, int level, ref LOCALGROUP_MEMBERS_INFO_3 buffer, int totalEntries);
+
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint NetLocalGroupGetMembers(string? servername, string groupname, int level, out IntPtr buffer, int prefmaxlen, out uint entriesRead, out uint totalEntries, out IntPtr resumeHandle);
+
+        [DllImport("netapi32.dll")]
+        private static extern uint NetApiBufferFree(IntPtr buffer);
 
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool LogonUser(
