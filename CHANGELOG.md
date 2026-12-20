@@ -11,8 +11,9 @@
 - Replaced `SyslogNet.Client` with a dependency-free syslog transport and removed legacy
   installer/custom-action/test projects from the active build.
 - Added GitHub Actions CI (Linux and Windows build/test, shell-verb test,
-  installed-service E2E), CodeQL code scanning, dependency review, and
-  Dependabot configuration for the public repository.
+  installed-service E2E), dependency review, and Dependabot configuration for
+  the public repository. CodeQL uses the organization-managed default code
+  scanning setup.
 
 ### Added
 - Shell launcher MVP: `SudoletUI.exe --run <path> [args...]` validates supported
