@@ -119,8 +119,13 @@ jobs:
       - name: Verify UAC audit ETW session
         shell: pwsh
         run: |
-          logman query -ets "Sudolet UAC Audit"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sessions = & logman.exe query -ets
+          $sessions | Out-Host
+          if (-not ($sessions | Select-String -SimpleMatch 'Sudolet UAC Audit')) {
+            Write-Host '--- Sudolet application events ---'
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Sudolet' } -MaxEvents 30 -ErrorAction SilentlyContinue | Format-List TimeCreated, Id, Message
+            throw 'Sudolet UAC Audit ETW session was not found.'
+          }
       - name: Service end-to-end test
         env:
           SUDOLET_RUN_SERVICE_E2E: '1'
