@@ -99,9 +99,7 @@ namespace Sudolet
 
             try
             {
-                TraceEventProviderOptions options = new TraceEventProviderOptions();
-                options.EventIDsToEnable.Add(ConsentRequestEventId);
-                newSession.EnableProvider(LuaProviderGuid, TraceEventLevel.Verbose, ulong.MaxValue, options);
+                newSession.EnableProvider(LuaProviderGuid, TraceEventLevel.Verbose, ulong.MaxValue);
                 newSession.Source.Dynamic.All += this.OnDynamicEvent;
                 newSession.Source.UnhandledEvents += this.OnDynamicEvent;
                 this.session = newSession;
