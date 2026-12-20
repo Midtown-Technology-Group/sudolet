@@ -2,6 +2,7 @@
 namespace Sudolet
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Security.Cryptography;
     using System.Text;
@@ -99,7 +100,14 @@ namespace Sudolet
 
             try
             {
-                newSession.EnableProvider(LuaProviderGuid, TraceEventLevel.Verbose, ulong.MaxValue);
+                newSession.EnableProvider(
+                    LuaProviderGuid,
+                    TraceEventLevel.Verbose,
+                    ulong.MaxValue,
+                    new TraceEventProviderOptions
+                    {
+                        EventIDsToEnable = new List<int> { ConsentRequestEventId },
+                    });
                 newSession.Source.Dynamic.All += this.OnDynamicEvent;
                 newSession.Source.UnhandledEvents += this.OnDynamicEvent;
                 this.session = newSession;

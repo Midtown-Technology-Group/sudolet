@@ -118,7 +118,9 @@ Not observed or enforced in this MVP:
 - UNC targets and paths over 512 characters are parsed as unparsed/unsupported
   rather than hashed; files over 512 MB or slow/oplocked files time out or skip
   hashing with `hashStatus`; hashes are taken after the request and can differ
-  from what actually ran.
+  from what actually ran. Paths are not canonicalized with
+  `GetFinalPathNameByHandle` yet (8.3 short names, junctions, and mapped/subst
+  drives can match differently from the displayed path).
 - Publisher/certificate extraction (WinVerifyTrust/CryptoAPI) is not implemented,
   so publisher/thumbprint criteria never match live records (`publisher` rules
   are audit-only placeholders).
