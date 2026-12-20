@@ -141,4 +141,8 @@ a service-created elevated token is the longer-term design (Milestone 4).
 - Shell launcher MVP is limited to `--run` parsing/validation and `runas`
   launch in the UI. Shell-verb registration, service-side target hashing/audit,
   publisher checks, and policy enforcement are not yet implemented.
-- UAC interception (audit and enforcement modes) is not implemented.
+- UAC audit mode (`Service/Uac`, `Sudolet.Uac`, `Sudolet.Policy`) observes
+  Microsoft-Windows-LUA ETW event 15028 read-only and evaluates audit rules; see
+  [UAC-AUDIT-MODE.md](UAC-AUDIT-MODE.md). Enforcement, secure-desktop work,
+  WinVerifyTrust publisher extraction, kernel consent.exe correlation, and
+  service-launched user UI are not implemented.

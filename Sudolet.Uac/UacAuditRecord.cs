@@ -1,0 +1,131 @@
+namespace Sudolet.Uac
+{
+    using System;
+    using System.Text;
+    using System.Text.Json;
+    using System.Text.Json.Serialization;
+
+    public sealed class UacAuditRecord
+    {
+        public string Type { get; set; } = "uac_audit";
+
+        public int SchemaVersion { get; set; } = 1;
+
+        public DateTimeOffset ObservedAtUtc { get; set; }
+
+        public string Signal { get; set; } = "etw:Microsoft-Windows-LUA/15028";
+
+        public int EtwEventId { get; set; } = 15028;
+
+        public int EtwEventVersion { get; set; }
+
+        public bool SourceVerified { get; set; }
+
+        public string TargetPath { get; set; } = string.Empty;
+
+        public string CommandLine { get; set; } = string.Empty;
+
+        public int CommandLineLength { get; set; }
+
+        public string? CommandLineSha256 { get; set; }
+
+        public string? Sha256 { get; set; }
+
+        public string? Publisher { get; set; }
+
+        public string? SignerThumbprint { get; set; }
+
+        public string? UserName { get; set; }
+
+        public string? UserSid { get; set; }
+
+        public int? SessionId { get; set; }
+
+        public string Mode { get; set; } = "audit";
+
+        public bool Enforced { get; set; }
+
+        public string WouldDecision { get; set; } = "prompt";
+
+        public string? MatchedRuleId { get; set; }
+
+        public string? MatchedRuleName { get; set; }
+
+        public string? Reason { get; set; }
+    }
+
+    [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = false)]
+    [JsonSerializable(typeof(UacAuditRecord))]
+    public partial class UacAuditJsonContext : JsonSerializerContext
+    {
+    }
+
+    /// <summary>
+    /// Formats UAC audit records for untrusted sinks. Raw command lines go only to the
+    /// protected JSONL store; the Application Event Log (readable by Interactive Users)
+    /// receives target metadata, command-line length/hash, and the would-be decision.
+    /// </summary>
+    public static class UacAuditRecordFormatter
+    {
+        public static string ToJsonLine(UacAuditRecord record)
+        {
+            if (record == null)
+            {
+                throw new ArgumentNullException(nameof(record));
+            }
+
+            return JsonSerializer.Serialize(record, UacAuditJsonContext.Default.UacAuditRecord);
+        }
+
+        public static string ToEventLogSummary(UacAuditRecord record)
+        {
+            if (record == null)
+            {
+                throw new ArgumentNullException(nameof(record));
+            }
+
+            return string.Join(
+                " ",
+                "uac_audit=1",
+                "mode=" + Sanitize(record.Mode, 32),
+                "enforced=" + (record.Enforced ? "true" : "false"),
+                "etw=Microsoft-Windows-LUA/15028",
+                "etwVersion=" + record.EtwEventVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "sourceVerified=" + (record.SourceVerified ? "true" : "false"),
+                "target=\"" + Sanitize(record.TargetPath, 512) + "\"",
+                "sha256=" + (record.Sha256 ?? "unavailable"),
+                "commandLineLength=" + record.CommandLineLength.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "commandLineSha256=" + (record.CommandLineSha256 ?? "unavailable"),
+                "publisher=\"" + Sanitize(record.Publisher ?? string.Empty, 256) + "\"",
+                "user=\"" + Sanitize(record.UserName ?? string.Empty, 256) + "\"",
+                "session=" + (record.SessionId.HasValue ? record.SessionId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "unknown"),
+                "wouldDecision=" + Sanitize(record.WouldDecision, 32),
+                "matchedRule=\"" + Sanitize(record.MatchedRuleId ?? string.Empty, 100) + "\"",
+                "matchedRuleName=\"" + Sanitize(record.MatchedRuleName ?? string.Empty, 160) + "\"",
+                "reason=\"" + Sanitize(record.Reason ?? string.Empty, 128) + "\"");
+        }
+
+        public static string Sanitize(string? value, int maximumLength)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            StringBuilder builder = new StringBuilder(Math.Min(value!.Length, maximumLength));
+            foreach (char character in value)
+            {
+                bool unsafeCharacter = char.IsControl(character)
+                    || char.GetUnicodeCategory(character) == System.Globalization.UnicodeCategory.Format
+                    || character == '"';
+                builder.Append(unsafeCharacter ? ' ' : character);
+                if (builder.Length >= maximumLength)
+                {
+                    break;
+                }
+            }
+
+            return builder.ToString().Trim();
+        }
+    }
+}

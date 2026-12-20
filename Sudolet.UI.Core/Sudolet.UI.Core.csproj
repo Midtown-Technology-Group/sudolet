@@ -9,6 +9,8 @@
   <ItemGroup>
     <ProjectReference Include="..\Enumerations\Enumerations.csproj" />
     <ProjectReference Include="..\Sudolet.Targeting\Sudolet.Targeting.csproj" />
+    <ProjectReference Include="..\Sudolet.Policy\Sudolet.Policy.csproj" />
+    <ProjectReference Include="..\Sudolet.Uac\Sudolet.Uac.csproj" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
   </ItemGroup>
 </Project>

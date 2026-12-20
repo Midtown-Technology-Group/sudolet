@@ -51,6 +51,8 @@ namespace Sudolet
 
         private TraceEventSession processWatchSession = null;
 
+        private UacAuditMonitor uacAuditMonitor = null;
+
         private readonly static List<ProcessInformation> processList = new List<ProcessInformation>();
 
         private readonly static Queue<ElevatedProcessInformation> elevatedProcessList = new Queue<ElevatedProcessInformation>();
@@ -517,6 +519,30 @@ namespace Sudolet
             }
 
             this.StartPipeServerWithRetry();
+
+            if (Settings.UacAuditEnabled)
+            {
+                try
+                {
+                    this.uacAuditMonitor = new UacAuditMonitor();
+                    this.uacAuditMonitor.Start();
+                }
+                catch (Exception exception)
+                {
+                    this.uacAuditMonitor?.Dispose();
+                    this.uacAuditMonitor = null;
+                    try
+                    {
+                        ApplicationLog.WriteEvent(
+                            string.Format("Unable to start UAC audit watcher: {0}: {1}", exception.GetType().Name, exception.Message),
+                            EventID.UacAuditError,
+                            System.Diagnostics.EventLogEntryType.Warning);
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
+            }
         }
 
         private void StartTracing()
@@ -590,6 +616,22 @@ namespace Sudolet
             }
         }
 
+        private void StopUacAudit()
+        {
+            if (this.uacAuditMonitor != null)
+            {
+                try
+                {
+                    this.uacAuditMonitor.Dispose();
+                }
+                catch (Exception)
+                {
+                }
+
+                this.uacAuditMonitor = null;
+            }
+        }
+
         private void StopProcessWatch()
         {
             TraceEventSession session = this.processWatchSession;
@@ -629,6 +671,7 @@ namespace Sudolet
             }
 
             this.RemoveTrackedUsers(RemovalReason.ServiceStopped);
+            this.StopUacAudit();
             this.StopProcessWatch();
             base.OnStop();
         }
@@ -639,6 +682,7 @@ namespace Sudolet
             this.removalTimer.Stop();
             this.StopPipeServer();
             this.RemoveTrackedUsers(RemovalReason.ServiceStopped);
+            this.StopUacAudit();
             this.StopProcessWatch();
             base.OnShutdown();
         }

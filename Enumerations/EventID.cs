@@ -82,6 +82,16 @@ namespace Sudolet
         ElevatedProcess = 101,
 
         /// <summary>
+        /// UAC audit-mode observation captured from Microsoft-Windows-LUA ETW event 15028.
+        /// </summary>
+        UacAuditObserved = 201,
+
+        /// <summary>
+        /// A UAC audit-mode rule or watcher error occurred.
+        /// </summary>
+        UacAuditError = 202,
+
+        /// <summary>
         /// Event ID for debug messages.
         /// </summary>
         DebugMessage = 9000

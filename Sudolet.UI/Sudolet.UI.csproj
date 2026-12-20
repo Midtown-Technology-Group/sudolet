@@ -17,5 +17,7 @@
     <ProjectReference Include="..\ProcessCommunication\ProcessCommunication.csproj" />
     <ProjectReference Include="..\Settings\Settings.csproj" />
     <ProjectReference Include="..\UserList\UserList.csproj" />
+    <ProjectReference Include="..\Sudolet.Policy\Sudolet.Policy.csproj" />
+    <ProjectReference Include="..\Sudolet.Uac\Sudolet.Uac.csproj" />
   </ItemGroup>
 </Project>

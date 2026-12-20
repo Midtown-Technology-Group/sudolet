@@ -1,8 +1,14 @@
 namespace Sudolet.UI
 {
     using System;
+    using System.IO;
     using System.Windows;
+    using System.Windows.Media;
+    using System.Windows.Media.Imaging;
+    using System.Windows.Threading;
     using Microsoft.Win32;
+    using Sudolet.Policy;
+    using Sudolet.Uac;
     using Sudolet.UI.Core;
 
     public partial class App : Application
@@ -25,6 +31,12 @@ namespace Sudolet.UI
                 Source = new Uri(dark ? "Themes/Dark.xaml" : "Themes/Light.xaml", UriKind.Relative),
             });
 
+            if (parseResult.Mode == UiMode.UacPreview || parseResult.Mode == UiMode.RenderUacPreview)
+            {
+                this.StartUacPreview(parseResult);
+                return;
+            }
+
             ElevationSettingsAdapter settings = new ElevationSettingsAdapter();
             ElevationPromptsAdapter prompts = new ElevationPromptsAdapter(() => this.MainWindow);
             ElevationViewModel viewModel = new ElevationViewModel(
@@ -36,6 +48,103 @@ namespace Sudolet.UI
             MainWindow window = new MainWindow(viewModel);
             this.MainWindow = window;
             window.Show();
+        }
+
+        private void StartUacPreview(CommandLineParseResult parseResult)
+        {
+            CreateUacDemo(parseResult.UacDemoDecision, out UacRequestFacts facts, out UacRuleEvaluation evaluation);
+            UacPromptViewModel viewModel = new UacPromptViewModel(facts, evaluation);
+            UacPromptWindow window = new UacPromptWindow(viewModel, previewMode: true);
+            this.MainWindow = window;
+
+            if (parseResult.Mode == UiMode.RenderUacPreview)
+            {
+                string outputPath = parseResult.RenderOutputPath ?? "uac-preview.png";
+                window.Show();
+                this.Dispatcher.BeginInvoke(
+                    new Action(() =>
+                    {
+                        try
+                        {
+                            RenderWindowToPng(window, outputPath);
+                            window.Close();
+                            this.Shutdown(0);
+                        }
+                        catch (Exception exception)
+                        {
+                            try
+                            {
+                                File.WriteAllText(outputPath + ".error.txt", exception.ToString());
+                            }
+                            catch (Exception)
+                            {
+                            }
+
+                            window.Close();
+                            this.Shutdown(1);
+                        }
+                    }),
+                    DispatcherPriority.ApplicationIdle);
+                return;
+            }
+
+            window.Show();
+        }
+
+        private static void CreateUacDemo(UacRuleAction decision, out UacRequestFacts facts, out UacRuleEvaluation evaluation)
+        {
+            facts = new UacRequestFacts
+            {
+                TargetPath = @"C:\Program Files\Contoso\Setup.exe",
+                CommandLine = "\"C:\\Program Files\\Contoso\\Setup.exe\" --install /quiet",
+                Publisher = "Contoso Software Ltd",
+                Sha256 = "6f1c5b2a9d0e4c7b8a3f2e1d0c9b8a7f6e5d4c3b2a1908f7e6d5c4b3a2918070",
+                UserName = "ACME\\jdoe",
+                SessionId = 2,
+            };
+
+            evaluation = new UacRuleEvaluation
+            {
+                Decision = decision,
+                Mode = "audit",
+                Enforced = false,
+            };
+
+            if (decision == UacRuleAction.Allow)
+            {
+                evaluation.MatchedRuleId = "allow-contoso-installer";
+                evaluation.MatchedRuleName = "Allow signed Contoso installers";
+                evaluation.MatchedAction = UacRuleAction.Allow;
+            }
+            else if (decision == UacRuleAction.Deny)
+            {
+                evaluation.MatchedRuleId = "deny-temp-executables";
+                evaluation.MatchedRuleName = "Block executables in user temp folders";
+                evaluation.MatchedAction = UacRuleAction.Deny;
+            }
+        }
+
+        private static void RenderWindowToPng(Window window, string outputPath)
+        {
+            window.UpdateLayout();
+            FrameworkElement root = (FrameworkElement)window.Content;
+            root.UpdateLayout();
+            int width = Math.Max(1, (int)Math.Ceiling(root.ActualWidth));
+            int height = Math.Max(1, (int)Math.Ceiling(root.ActualHeight));
+            RenderTargetBitmap bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(root);
+            PngBitmapEncoder encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            string? directory = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            using (FileStream stream = File.Create(outputPath))
+            {
+                encoder.Save(stream);
+            }
         }
 
         private static bool IsSystemDarkMode()

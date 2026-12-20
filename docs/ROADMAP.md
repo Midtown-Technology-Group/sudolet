@@ -35,13 +35,18 @@
   it, and `ConsentPromptBehaviorUser=0` blocks it. A service-created elevated
   token is the longer-term fix.
 
-## Milestone 3: UAC interception (audit mode first)
-- Service-side watcher for UAC/consent attempts; record target metadata to Event Log/ETW/WEF
-  without blocking or altering the prompt.
-- Validate detection/attribution on Windows 10/11 and Server 2016+ against EDR (Defender/Huntress).
-- Ship audit-only mode; rules default to audit until a pilot proves attribution.
+## Milestone 3: UAC audit mode (MVP in progress)
+- Done: SYSTEM ETW watcher for `Microsoft-Windows-LUA` event 15028 with bounded
+  channel/worker, payload parser, SHA-256 inspection, JSON audit rules (path/hash;
+  publisher fields pending), Application Event Log 201 (redacted command line),
+  protected `uac-audit.jsonl`, ETW session CI check, and Sudolet-branded consent
+  preview (`--uac-preview` / rendered PNG artifact).
+- Deferred: WinVerifyTrust publisher/thumbprint extraction, kernel
+  `consent.exe` correlation/outcome (elevated/cancelled) and AppInfo attribution
+  hardening, kernel/Elevated-start fallback, audit activity viewer/pipe API,
+  and Windows 10/11 + Server + Defender/Huntress EDR validation.
 
-## Milestone 4: UAC interception (enforcement)
+## Milestone 4: UAC enforcement/replacement (not started; audit mode only in MVP)
 - Hold/dismiss native UAC prompt; show Sudolet reason/approval dialog in the user session.
 - Evaluate policy/approval, complete elevation (service-launched elevated process or generated
   one-time credential), clean up membership/credential, and enforce timeout/logoff.

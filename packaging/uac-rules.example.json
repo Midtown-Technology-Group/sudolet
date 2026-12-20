@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "mode": "audit",
+  "defaultDecision": "prompt",
+  "rules": [
+    {
+      "id": "allow-contoso-installer",
+      "name": "Allow Contoso installers",
+      "action": "allow",
+      "enabled": true,
+      "match": {
+        "path": "C:\\Program Files\\Contoso\\*.exe"
+      }
+    },
+    {
+      "id": "deny-temp-executables",
+      "name": "Block executables in user temp folders",
+      "action": "deny",
+      "enabled": true,
+      "match": {
+        "path": "C:\\Users\\*\\AppData\\Local\\Temp\\*.exe"
+      }
+    },
+    {
+      "id": "allow-pinned-tool",
+      "name": "Allow a pinned tools build by SHA-256",
+      "action": "allow",
+      "enabled": false,
+      "match": {
+        "path": "C:\\Tools\\*.exe",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  ]
+}

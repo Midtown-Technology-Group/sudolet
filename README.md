@@ -46,13 +46,20 @@ Implemented:
   the `runas` verb. `packaging/Register-SudoletShellVerbs.ps1` registers
   per-type "Run with Sudolet" shell verbs until the MSI owns this. Launcher
   policy and service-side target audit remain.
+- **UAC audit-mode MVP:** the service observes `Microsoft-Windows-LUA` ETW event
+  15028 through a bounded worker, evaluates JSON audit rules by path/SHA-256
+  (publisher fields ready, extraction pending), and records `UacAuditObserved`
+  (201) plus protected `uac-audit.jsonl`. A modern Idemeum-inspired Sudolet
+  consent preview is available via `SudoletUI.exe --uac-preview` and
+  `--render-uac-preview`. Audit mode does not replace, block, or manipulate
+  native UAC; see [docs/UAC-AUDIT-MODE.md](docs/UAC-AUDIT-MODE.md).
 - US English UI strings; upstream da/de/fr resource files are not yet ported to
   the new WPF UI.
 - Dependency-free syslog transport replacing `SyslogNet.Client`.
 
 Not implemented yet:
-- Shell-verb registration, service-side target audit/policy, and UAC interception
-  (rest of milestones 2-4).
+- Shell-verb registration, service-side target audit/policy for the `--run`
+  launcher, and UAC enforcement/replacement (audit mode only).
 - Windows service end-to-end tests, MSI packaging, code signing, release
   automation, and localized UI strings.
 
@@ -80,6 +87,10 @@ code scanning and dependency review.
 | `Sudolet.UI.Core/` | Platform-neutral view-model, command-line parser, launcher abstraction, strings, and adapter interfaces. |
 | `Sudolet.Targeting/` | Target path validation, SHA-256 hashing, and launch command construction. |
 | `Sudolet.Targeting.Tests/` | xUnit tests for target validation and launch command construction. |
+| `Sudolet.Policy/` | Pure `net10.0` UAC audit rule model, evaluator, and JSON store. |
+| `Sudolet.Policy.Tests/` | xUnit tests for rule precedence, matching, validation, and fail-safe loading. |
+| `Sudolet.Uac/` | UAC ETW 15028 payload parser and audit record formatting. |
+| `Sudolet.Uac.Tests/` | xUnit tests for payload parsing and audit redaction. |
 | `Sudolet.UI.Core.Tests/` | xUnit tests for the UI view-model. |
 | `Sudolet.IntegrationTests/` | Windows-only integration tests (pipe ACL/owner, token gating, protocol limits, grant/remove/double-grant, storage ACL/atomic save/backup, installed-service E2E), run on GitHub Actions. |
 | `ProcessCommunication/` | Named-pipe server/client, admin-group manipulator, local Administrators group operations. |

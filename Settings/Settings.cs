@@ -497,6 +497,31 @@ namespace Sudolet
         }
 
         // TODO: i18n.
+        public static bool UacAuditEnabled
+        {
+            get
+            {
+                int? policySetting = GetDWord(PolicyRegistryKeyPath, null, "UAC Audit Enabled");
+                int? preferenceSetting = GetDWord(PreferenceRegistryKeyPath, null, "UAC Audit Enabled");
+                if (policySetting.HasValue)
+                {
+                    return policySetting.Value != 0;
+                }
+                else if (preferenceSetting.HasValue)
+                {
+                    return preferenceSetting.Value != 0;
+                }
+                else
+                {
+                    return true;
+                }
+            }
+            set
+            {
+                SetDWord(PreferenceRegistryKeyPath, null, "UAC Audit Enabled", Convert.ToInt32(value));
+            }
+        }
+
         public static bool RequireAuthenticationForPrivileges
         {
             get

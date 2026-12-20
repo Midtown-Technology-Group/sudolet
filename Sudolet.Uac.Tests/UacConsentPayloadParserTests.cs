@@ -1,0 +1,151 @@
+namespace Sudolet.Uac.Tests
+{
+    using System;
+    using System.IO;
+    using System.Linq;
+    using System.Text;
+    using Sudolet.Uac;
+    using Xunit;
+
+    public sealed class UacConsentPayloadParserTests
+    {
+        [Fact]
+        public void Parses_target_path_and_quoted_command_line_from_event_15028_layout()
+        {
+            string path = @"C:\Program Files\Contoso\Setup.exe";
+            string command = "\"" + path + "\" --install /quiet";
+            byte[] payload = BuildPayload(path, command);
+
+            UacConsentRequest? request = UacConsentPayloadParser.Parse(payload);
+
+            Assert.NotNull(request);
+            Assert.Equal(path, request!.TargetPath);
+            Assert.Equal(command, request.CommandLine);
+        }
+
+        [Fact]
+        public void Parses_msi_target_and_two_byte_alignment()
+        {
+            string path = @"D:\Installers\app.msi";
+            string command = "\"" + path + "\" /qn";
+            byte[] body = Encoding.Unicode.GetBytes(path + "\0" + command + "\0");
+            byte[] payload = new byte[body.Length + 1];
+            Buffer.BlockCopy(body, 0, payload, 1, body.Length);
+
+            UacConsentRequest? request = UacConsentPayloadParser.Parse(payload);
+
+            Assert.NotNull(request);
+            Assert.Equal(path, request!.TargetPath);
+            Assert.Equal(command, request.CommandLine);
+        }
+
+        [Fact]
+        public void Synthesizes_command_line_when_missing_and_ignores_garbage()
+        {
+            string path = @"C:\Tools\tool.exe";
+            byte[] payload = BuildPayload(path, string.Empty, includeCommandLine: false);
+
+            UacConsentRequest? request = UacConsentPayloadParser.Parse(payload);
+
+            Assert.NotNull(request);
+            Assert.Equal(path, request!.TargetPath);
+            Assert.Equal("\"" + path + "\"", request.CommandLine);
+        }
+
+        [Fact]
+        public void Rejects_missing_or_out_of_bounds_payloads()
+        {
+            Assert.Null(UacConsentPayloadParser.Parse(null));
+            Assert.Null(UacConsentPayloadParser.Parse(Array.Empty<byte>()));
+            Assert.Null(UacConsentPayloadParser.Parse(Encoding.UTF8.GetBytes("no utf16 target here")));
+            Assert.Null(UacConsentPayloadParser.Parse(new byte[UacConsentPayloadParser.MaximumPayloadBytes + 1]));
+
+            byte[] relative = BuildPayload(@"not-a-path.exe", "\"not-a-path.exe\"");
+            Assert.Null(UacConsentPayloadParser.Parse(relative));
+        }
+
+        [Fact]
+        public void Rejects_when_target_payload_is_oversized()
+        {
+            string path = @"C:\Tools\bad.exe";
+            byte[] payload = BuildPayload(path, "\"" + path + "\" " + new string('a', UacConsentPayloadParser.MaximumStringLength + 10));
+            UacConsentRequest? request = UacConsentPayloadParser.Parse(payload);
+
+            Assert.NotNull(request);
+            Assert.Equal(path, request!.TargetPath);
+            Assert.Equal("\"" + path + "\"", request.CommandLine);
+        }
+
+        private static byte[] BuildPayload(string path, string commandLine, bool includeCommandLine = true)
+        {
+            using MemoryStream stream = new MemoryStream();
+            byte[] header = new byte[] { 0, 1, 2, 3, 0xE2, 0x01, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00 };
+            stream.Write(header, 0, header.Length);
+            byte[] pathBytes = Encoding.Unicode.GetBytes(path + "\0" + path + "\0");
+            stream.Write(pathBytes, 0, pathBytes.Length);
+            if (includeCommandLine)
+            {
+                byte[] commandBytes = Encoding.Unicode.GetBytes(commandLine + "\0");
+                stream.Write(commandBytes, 0, commandBytes.Length);
+            }
+
+            byte[] trailing = new byte[] { 0, 0, 0, 0 };
+            stream.Write(trailing, 0, trailing.Length);
+            return stream.ToArray();
+        }
+    }
+}
+
+namespace Sudolet.Uac.Tests
+{
+    using System;
+    using System.Security.Cryptography;
+    using System.Text;
+    using Sudolet.Uac;
+    using Xunit;
+
+    public sealed class UacAuditRecordFormatterTests
+    {
+        [Fact]
+        public void Event_log_summary_never_includes_raw_command_line()
+        {
+            const string secretArgument = "--password=super-secret-value";
+            UacAuditRecord record = new UacAuditRecord
+            {
+                TargetPath = @"C:\Program Files\Contoso\Setup.exe",
+                CommandLine = "\"C:\\Program Files\\Contoso\\Setup.exe\" " + secretArgument,
+                CommandLineLength = (("\"C:\\Program Files\\Contoso\\Setup.exe\" " + secretArgument).Length),
+                CommandLineSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secretArgument))).ToLowerInvariant(),
+                Sha256 = new string('a', 64),
+                UserName = "ACME\\jdoe",
+                SessionId = 2,
+                WouldDecision = "allow",
+                MatchedRuleId = "allow-contoso",
+                MatchedRuleName = "Allow Contoso installers\nforged line",
+                Mode = "audit",
+                Enforced = false,
+                Reason = "rule_matched",
+            };
+
+            string summary = UacAuditRecordFormatter.ToEventLogSummary(record);
+            string json = UacAuditRecordFormatter.ToJsonLine(record);
+
+            Assert.DoesNotContain(secretArgument, summary, StringComparison.Ordinal);
+            Assert.Contains("commandLineLength=", summary, StringComparison.Ordinal);
+            Assert.Contains("commandLineSha256=", summary, StringComparison.Ordinal);
+            Assert.Contains("wouldDecision=allow", summary, StringComparison.Ordinal);
+            Assert.DoesNotContain("\n", summary, StringComparison.Ordinal);
+            Assert.Contains(secretArgument, json, StringComparison.Ordinal);
+            Assert.Contains("\"mode\":\"audit\"", json, StringComparison.Ordinal);
+            Assert.Contains("\"enforced\":false", json, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void Sanitize_replaces_quotes_control_and_format_characters()
+        {
+            string sanitized = UacAuditRecordFormatter.Sanitize("a\"b\r\nc\u202Ed", 64);
+            Assert.Equal("a b  c d", sanitized);
+            Assert.Equal(5, UacAuditRecordFormatter.Sanitize("123456789", 5).Length);
+        }
+    }
+}

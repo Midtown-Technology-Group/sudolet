@@ -43,6 +43,8 @@ source.
   only; a direct named-pipe client can bypass the credential prompt (reason
   policy is enforced by the service). A service-validated credential proof is
   planned.
+- UAC audit mode is read-only ETW observation plus rules preview; it does not
+  block or replace native UAC. UAC enforcement/replacement is not implemented.
 - The `--run` launcher validates local targets, rejects unsafe batch arguments
   and environment-derived `cmd`/`msiexec` paths, shows the full resolved command,
   and launches through `ShellExecuteEx("runas")` owned by the main window. Service-

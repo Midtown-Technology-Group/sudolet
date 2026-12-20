@@ -74,6 +74,31 @@ jobs:
           foreach ($ext in '.exe', '.msi', '.bat', '.cmd') {
             if (Test-Path -LiteralPath "HKLM:\SOFTWARE\Classes\SystemFileAssociations\$ext\shell\Sudolet.Run") { throw "Verb still registered for $ext" }
           }
+      - name: Render UAC preview snapshots
+        shell: pwsh
+        run: |
+          dotnet publish Sudolet.UI/Sudolet.UI.csproj -c Release -r win-x64 --self-contained false -o artifacts/ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = (Resolve-Path 'artifacts/ui/SudoletUI.exe').Path
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          foreach ($demo in @('allow', 'deny', 'prompt')) {
+            $out = Join-Path (Get-Location) "artifacts/uac-preview-$demo.png"
+            $process = Start-Process -FilePath $exe -ArgumentList @('--render-uac-preview', $out, '--demo', $demo) -PassThru -Wait
+            if ($process.ExitCode -ne 0) {
+              if (Test-Path "$out.error.txt") { Get-Content "$out.error.txt" }
+              exit $process.ExitCode
+            }
+            if (-not (Test-Path $out) -or (Get-Item $out).Length -lt 5000) {
+              Write-Error "Snapshot missing or too small: $out"
+              exit 1
+            }
+          }
+      - name: Upload UAC preview snapshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sudolet-uac-preview
+          path: artifacts/uac-preview-*.png
+          if-no-files-found: error
       - name: Publish service for end-to-end test
         run: dotnet publish Service/Service.csproj -c Release -r win-x64 --self-contained false -o artifacts/service
       - name: Install and start Sudolet service
@@ -86,6 +111,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Start-Sleep -Seconds 2
           sc.exe query Sudolet
+      - name: Verify UAC audit ETW session
+        shell: pwsh
+        run: |
+          logman query -ets "Sudolet UAC Audit"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Service end-to-end test
         env:
           SUDOLET_RUN_SERVICE_E2E: '1'

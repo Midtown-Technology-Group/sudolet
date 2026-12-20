@@ -26,6 +26,15 @@
   `windows-2025` GitHub Actions job, including an installed LocalSystem service
   end-to-end test via `sc.exe`.
 
+### Added
+- UAC audit-mode MVP: ETW `Microsoft-Windows-LUA` event 15028 capture in
+  `SudoletService` (bounded channel + worker), raw consent-payload parser,
+  SHA-256 target inspection, JSON audit rule engine (`Sudolet.Policy`), Event Log
+  ID 201 with redacted command-line summary, protected `uac-audit.jsonl`, CI
+  ETW-session verification, and a modern Sudolet-branded UAC consent preview
+  (`--uac-preview` / `--render-uac-preview`) with rendered PNG artifacts.
+- Audit mode is read-only; no UAC enforcement or secure-desktop interaction.
+
 ### Security
 - Service-side reason policy validation, immediate rollback on failed add,
   deny-only token group capture, restricted-token rejection, fail-closed deny
