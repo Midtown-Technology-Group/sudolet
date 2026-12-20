@@ -68,7 +68,8 @@ dotnet test Sudolet.sln -c Release
 `EnableWindowsTargeting` is set so Windows-targeted projects also build on Linux
 CI; UI-core and targeting tests run on any platform. Windows integration tests
 and the installed-service end-to-end test run on the `windows-2025` GitHub
-Actions job (CodeQL/code scanning is not enabled on this private free-plan repo).
+Actions job. CodeQL code scanning and dependency review run on the public
+repository.
 
 ## Projects
 

@@ -9,10 +9,9 @@
   server verification, immutable identity snapshot with revert-before-dispatch.
 - Replace WinForms UI with WPF + MVVM (`Sudolet.UI` + platform-neutral `Sudolet.UI.Core`),
   light/dark theme support, and xUnit view-model tests.
-- Replace `SyslogNet.Client` with an internal dependency-free transport; pin CI build/test
-  (Linux + `windows-2025` integration/E2E) and Dependabot. CodeQL/dependency review
-  require GitHub Advanced Security on private repositories and are omitted until
-  public or entitled.
+- Replace `SyslogNet.Client` with an internal dependency-free transport; pin CI
+  build/test (Linux + `windows-2025` integration/E2E), CodeQL, dependency review,
+  and Dependabot on the public repository.
 - Windows `windows-2025` GitHub Actions tests cover in-process pipe/ACL/token/owner
   tests, local-user grant/remove/double-grant, ProgramData storage ACL/atomic
   save/backup/entropy recovery, pipe framing limits, and an installed LocalSystem
