@@ -67,6 +67,26 @@ namespace Sudolet.UI.Core.Tests
             Assert.Equal(UacPromptOutcome.Cancelled, vm.Outcome);
         }
 
+        [Fact]
+        public void Display_sanitizes_format_control_and_reports_unknown_user()
+        {
+            UacRequestFacts facts = new UacRequestFacts
+            {
+                TargetPath = "C:\\Tools\\evil\u202Efdp.exe",
+                CommandLine = "cmd\r\nline",
+                Publisher = "Pub\u202Elish",
+                UserName = null,
+                Sha256 = null,
+            };
+            UacPromptViewModel vm = new UacPromptViewModel(facts, new UacRuleEvaluation { Decision = UacRuleAction.Allow });
+
+            Assert.DoesNotContain("\u202E", vm.TargetPath, StringComparison.Ordinal);
+            Assert.DoesNotContain("\u202E", vm.AppName, StringComparison.Ordinal);
+            Assert.DoesNotContain("\r", vm.CommandLine, StringComparison.Ordinal);
+            Assert.Equal(UiStrings.UacUserUnknown, vm.UserText);
+            Assert.Equal("Default decision: allow", vm.DecisionDetail);
+        }
+
         private static UacPromptViewModel Create(UacRuleEvaluation evaluation)
         {
             UacRequestFacts facts = new UacRequestFacts

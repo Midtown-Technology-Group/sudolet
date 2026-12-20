@@ -28,7 +28,7 @@ namespace Sudolet.Uac.Tests
         {
             string path = @"D:\Installers\app.msi";
             string command = "\"" + path + "\" /qn";
-            byte[] body = Encoding.Unicode.GetBytes(path + "\0" + command + "\0");
+            byte[] body = Encoding.Unicode.GetBytes(path + "\0" + path + "\0" + command + "\0");
             byte[] payload = new byte[body.Length + 1];
             Buffer.BlockCopy(body, 0, payload, 1, body.Length);
 
@@ -50,6 +50,35 @@ namespace Sudolet.Uac.Tests
             Assert.NotNull(request);
             Assert.Equal(path, request!.TargetPath);
             Assert.Equal("\"" + path + "\"", request.CommandLine);
+        }
+
+        [Fact]
+        public void Extracts_target_after_junk_prefix_and_accepts_unc_target()
+        {
+            string prefixedPath = @"EC:\Tools\setup.exe";
+            string command = "\"C:\\Tools\\setup.exe\" /quiet";
+            byte[] payload = BuildPayload(prefixedPath, command);
+            UacConsentRequest? request = UacConsentPayloadParser.Parse(payload);
+            Assert.NotNull(request);
+            Assert.Equal(@"C:\Tools\setup.exe", request!.TargetPath);
+            Assert.Equal(command, request.CommandLine);
+
+            string uncPath = @"\\fileserver\share\installer.exe";
+            byte[] uncPayload = BuildPayload(uncPath, "\"" + uncPath + "\" /quiet");
+            UacConsentRequest? uncRequest = UacConsentPayloadParser.Parse(uncPayload);
+            Assert.NotNull(uncRequest);
+            Assert.Equal(uncPath, uncRequest!.TargetPath);
+        }
+
+        [Fact]
+        public void Ignores_single_unpaired_drive_path_and_requires_repeated_target()
+        {
+            using MemoryStream stream = new MemoryStream();
+            byte[] header = new byte[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+            stream.Write(header, 0, header.Length);
+            byte[] single = Encoding.Unicode.GetBytes(@"C:\Windows\System32\notepad.exe\0" + @"C:\Tools\real.exe\0");
+            stream.Write(single, 0, single.Length);
+            Assert.Null(UacConsentPayloadParser.Parse(stream.ToArray()));
         }
 
         [Fact]
@@ -76,12 +105,13 @@ namespace Sudolet.Uac.Tests
             Assert.Equal("\"" + path + "\"", request.CommandLine);
         }
 
-        private static byte[] BuildPayload(string path, string commandLine, bool includeCommandLine = true)
+        private static byte[] BuildPayload(string path, string commandLine, bool includeCommandLine = true, string? adjacentPath = null)
         {
             using MemoryStream stream = new MemoryStream();
             byte[] header = new byte[] { 0, 1, 2, 3, 0xE2, 0x01, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00 };
             stream.Write(header, 0, header.Length);
-            byte[] pathBytes = Encoding.Unicode.GetBytes(path + "\0" + path + "\0");
+            string repeated = adjacentPath ?? path;
+            byte[] pathBytes = Encoding.Unicode.GetBytes(path + "\0" + repeated + "\0");
             stream.Write(pathBytes, 0, pathBytes.Length);
             if (includeCommandLine)
             {
@@ -115,9 +145,9 @@ namespace Sudolet.Uac.Tests
                 TargetPath = @"C:\Program Files\Contoso\Setup.exe",
                 CommandLine = "\"C:\\Program Files\\Contoso\\Setup.exe\" " + secretArgument,
                 CommandLineLength = (("\"C:\\Program Files\\Contoso\\Setup.exe\" " + secretArgument).Length),
-                CommandLineSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secretArgument))).ToLowerInvariant(),
+                CommandLineHmac = UacAuditRecordFormatter.ComputeHmacSha256("\"C:\\Program Files\\Contoso\\Setup.exe\" " + secretArgument, new byte[32]),
                 Sha256 = new string('a', 64),
-                UserName = "ACME\\jdoe",
+                ConsoleUserName = "ACME\\jdoe",
                 SessionId = 2,
                 WouldDecision = "allow",
                 MatchedRuleId = "allow-contoso",
@@ -132,7 +162,9 @@ namespace Sudolet.Uac.Tests
 
             Assert.DoesNotContain(secretArgument, summary, StringComparison.Ordinal);
             Assert.Contains("commandLineLength=", summary, StringComparison.Ordinal);
-            Assert.Contains("commandLineSha256=", summary, StringComparison.Ordinal);
+            Assert.Contains("commandLineHmac=", summary, StringComparison.Ordinal);
+            Assert.Contains("hashStatus=", summary, StringComparison.Ordinal);
+            Assert.Contains("attribution=console_session", summary, StringComparison.Ordinal);
             Assert.Contains("wouldDecision=allow", summary, StringComparison.Ordinal);
             Assert.DoesNotContain("\n", summary, StringComparison.Ordinal);
             Assert.Contains(secretArgument, json, StringComparison.Ordinal);

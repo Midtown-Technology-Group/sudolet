@@ -10,6 +10,7 @@ namespace Sudolet.Policy
         PropertyNameCaseInsensitive = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         UseStringEnumConverter = true,
         WriteIndented = true)]
     [JsonSerializable(typeof(UacRuleSet))]
@@ -124,6 +125,16 @@ namespace Sudolet.Policy
                 return "unsupported_rules_version";
             }
 
+            if (!Enum.IsDefined(typeof(UacControlMode), rules.Mode))
+            {
+                return "invalid_mode";
+            }
+
+            if (!Enum.IsDefined(typeof(UacRuleAction), rules.DefaultDecision))
+            {
+                return "invalid_default_decision";
+            }
+
             if (rules.Rules == null)
             {
                 return "rules_missing";
@@ -137,7 +148,7 @@ namespace Sudolet.Policy
             System.Collections.Generic.HashSet<string> ids = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (UacRuleDefinition rule in rules.Rules)
             {
-                if (rule == null || !UacRuleEvaluator.IsRuleValid(rule))
+                if (rule == null || !Enum.IsDefined(typeof(UacRuleAction), rule.Action) || !UacRuleEvaluator.IsRuleValid(rule))
                 {
                     return "invalid_rule";
                 }

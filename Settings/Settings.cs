@@ -513,7 +513,8 @@ namespace Sudolet
                 }
                 else
                 {
-                    return true;
+                    // Opt-in until a real Microsoft-Windows-LUA 15028 capture fixture is validated.
+                    return false;
                 }
             }
             set

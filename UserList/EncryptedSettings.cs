@@ -219,6 +219,14 @@ namespace Sudolet
             return storageEntropy ?? throw new InvalidOperationException("Sudolet storage entropy is unavailable.");
         }
 
+        /// <summary>
+        /// Returns a copy of the protected storage entropy for keyed audit hashes.
+        /// </summary>
+        public static byte[] GetStorageEntropyCopy()
+        {
+            return (byte[])GetStorageEntropy().Clone();
+        }
+
         private static void HardenExistingFile(FileInfo file, SecurityIdentifier system, SecurityIdentifier admins, bool isSystem)
         {
             if (!file.Exists)

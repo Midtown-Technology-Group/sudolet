@@ -41,9 +41,12 @@
   publisher fields pending), Application Event Log 201 (redacted command line),
   protected `uac-audit.jsonl`, ETW session CI check, and Sudolet-branded consent
   preview (`--uac-preview` / rendered PNG artifact).
+- Default disabled/opt-in until real Win11/Server 2025 interactive capture
+  fixture is validated; Appinfo PID source verification, timeout-isolated
+  hashing, keyed HMAC, manifest CI check, and rendered preview artifacts done.
 - Deferred: WinVerifyTrust publisher/thumbprint extraction, kernel
-  `consent.exe` correlation/outcome (elevated/cancelled) and AppInfo attribution
-  hardening, kernel/Elevated-start fallback, audit activity viewer/pipe API,
+  `consent.exe` correlation/outcome (elevated/cancelled) and requester-session
+  attribution, kernel/Elevated-start fallback, audit activity viewer/pipe API,
   and Windows 10/11 + Server + Defender/Huntress EDR validation.
 
 ## Milestone 4: UAC enforcement/replacement (not started; audit mode only in MVP)

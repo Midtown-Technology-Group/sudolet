@@ -92,6 +92,11 @@ namespace Sudolet
         UacAuditError = 202,
 
         /// <summary>
+        /// Informational UAC audit-mode lifecycle event.
+        /// </summary>
+        UacAuditInfo = 203,
+
+        /// <summary>
         /// Event ID for debug messages.
         /// </summary>
         DebugMessage = 9000

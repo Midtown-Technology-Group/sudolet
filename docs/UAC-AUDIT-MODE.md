@@ -10,35 +10,56 @@ values, or starts an elevated process.
 
 - `SudoletService` starts an ETW real-time session `Sudolet UAC Audit` when
   `HKLM\SOFTWARE\Sudolet` / `Policies\Sudolet` value `UAC Audit Enabled` is not
-  zero (default enabled).
+  zero. It is **opt-in (default disabled)** until a real Windows 11/Server 2025
+  `Microsoft-Windows-LUA` 15028 capture fixture is validated on an interactive
+  VM; enable with the DWORD value `1`.
 - The session enables the `Microsoft-Windows-LUA` provider
-  (`GUID 93c05d69-51a3-485e-877f-1806a8731346`) and reads ETW event `15028`
-  (Consent UI request detail, raw UserData). The parser scans bounded UTF-16LE
-  strings for the drive-rooted target path and quoted command line, so it does
-  not depend on version-specific binary offsets or localised message text.
-- A bounded channel drops oldest events under load. A single worker hashes the
-  target (fixed local drive only, <= 512 MB, 5 s timeout, share read/write/delete),
-  evaluates the rule set, and records an audit event.
-- Attribution is best-effort: the active console session user/SID via WTS and
-  logon-session APIs; `sourceVerified` is true only when the ETW event writer PID
-  matches the `Appinfo` service PID. ETW providers are not authenticated, so
-  treat unverified records as telemetry, not proof.
+  (`GUID 93c05d69-51a3-485e-877f-1806a8731346`) for event `15028` only, using
+  raw `EventData()` because the provider manifest has no template for 15028.
+  The parser scans bounded UTF-16LE strings for a target path that appears twice
+  in a row in the same alignment plus a quoted command line starting with that
+  target (or containing it for `.msi`). It does not depend on binary offsets or
+  localised text; unparsed payloads produce a minimal `reason=unparsed_payload`
+  audit record instead of being dropped silently.
+- **Source verification happens before queueing.** ETW providers are not
+  authenticated, so any process can register the LUA GUID and write fake 15028
+  events. Events whose ETW header writer PID does not match the `Appinfo`
+  service PID are dropped before hashing/rules (with a rate-limited error count).
+  The Appinfo PID is cached and refreshed on mismatch at most every 30 seconds.
+- A bounded channel drops new events on overflow and counts drops. A single
+  worker hashes the target in an isolated task (fixed local drive only, <= 512 MB,
+  5 s `WhenAny` timeout, share read/write/delete, at most 8 abandoned hash tasks)
+  and records `hashStatus` (`ok`, `timeout`, `busy`, `not_fixed_drive`,
+  `not_found`, `too_large`, `unsupported_path`, etc.). It evaluates the rule set
+  and records an audit event with `hashStatus` and the would-be decision.
+- Attribution is best-effort and explicitly named `consoleUserName` /
+  `consoleUserSid` (`attribution: console_session`): active console session via
+  WTS/logon-session APIs, not necessarily the requester on RDP/fast-user-switch.
+  `sourceVerified` is true only for Appinfo-PID-verified events.
 - Audit events are written to:
   - Windows Application Event Log, event ID `201` (`UacAuditObserved`), with a
-    sanitized summary: target path, SHA-256, command-line length and SHA-256,
-    publisher (if present), user/session, would-be decision and matched rule.
-    Raw command lines are never written to the Application log/syslog.
+    sanitized summary: target path, SHA-256, hash status, command-line length and
+    keyed HMAC (`entropy.bin` key), publisher (if present), attribution, console
+    user/session, would-be decision and matched rule. Raw command lines are never
+    written to the Application log/syslog, and the command-line HMAC is keyed to
+    prevent brute-forcing short arguments from the world-readable log.
   - `%ProgramData%\Sudolet\uac-audit.jsonl` (protected by the existing
-    SYSTEM/Administrators ACL; rotated at 5 MB with one `.1` backup), including
-    the capped raw command line for local investigation.
+    SYSTEM/Administrators ACL; verified before each write; rotated at 5 MB with
+    one `.1` backup), including the capped raw command line for local
+    investigation. If storage verification fails the JSONL write is skipped
+    (the redacted Event Log record still happens).
 
 ## Rules
 
 Rules live in `%ProgramData%\Sudolet\uac-rules.json` (see
 [`packaging/uac-rules.example.json`](../packaging/uac-rules.example.json)).
 The file is re-read on startup and when its timestamp/length changes (checked on
-each observed event); an invalid file keeps the last known-good rules and logs
-`UacAuditError` (202).
+each observed event). At startup an invalid file yields the empty default audit
+rule set (all decisions `prompt`) and logs `UacAuditError` (202); at runtime an
+invalid reload keeps the last known-good rules and logs (rate-limited). Unknown
+JSON members are rejected, and undefined enum values (including integer enums)
+are invalid. Successful loads log `UacAuditInfo` (203). `mode=off` records
+`mode=off` with `reason=rules_mode_off`; all modes remain unenforced audit.
 
 Model (JSON uses string enums):
 
@@ -55,13 +76,15 @@ Model (JSON uses string enums):
     rules do not match yet).
   - `signerThumbprint`: 40–128 hex characters (same caveat).
 - Precedence: any matching enabled **Deny** wins, then **Allow**, then
-  `defaultDecision`. All non-empty criteria in a rule must match (AND). Disabled
+  `defaultDecision`. All non-empty criteria in a rule must match (AND); path and
+  publisher globs use a linear `*`/`?` matcher (no regex backtracking). Disabled
   and `prompt` rules are ignored. Up to 500 rules and 1 MB file; malformed JSON,
-  duplicate IDs, invalid hashes or rules fail safe to the default audit rule set.
+  unknown members, duplicate IDs, invalid hashes/enums, or invalid rules fail
+  safe as described above.
 - Only the decisions are logged (`WouldDecision`). The service never acts on
   `allow`/`deny` in this MVP.
 
-## Idemeum-style consent preview (not active enforcement)
+## Modern consent preview (not active enforcement)
 
 `SudoletUI.exe --uac-preview [--demo allow|deny|prompt]` opens a modern
 Sudolet-branded consent card showing app name, publisher, path, resolved command,
@@ -77,18 +100,30 @@ installed service is running.
 
 ## Coverage and deliberate limits
 
-Observed (best effort): prompt-required UAC requests that emit Microsoft-Windows-LUA
-15028, target path/command line, hash if readable, would-be rule decision, audit
-record.
+Observed (best effort): Appinfo-verified UAC requests that emit
+Microsoft-Windows-LUA 15028, target path/command line (or `unparsed_payload`),
+hash if readable within 5 s, would-be rule decision, audit record.
 
 Not observed or enforced in this MVP:
 
+- **The real 15028 payload layout has not been validated on an interactive
+  Win11/Server 2025 VM yet.** Parser unit tests use the documented/observed
+  layout (target twice + quoted command line) and scrambled alignment/junk-prefix
+  cases. Actual capture fixtures are still required before enabling by default.
 - Auto-elevating binaries, silent elevation when `ConsentPromptBehaviorAdmin=0`,
   elevated parents spawning children, services, scheduled tasks, WMI, PsExec and
   `msiserver`/`AlwaysInstallElevated`, or `EnableLUA=0`.
 - Denied/cancelled prompts when no 15028 event is emitted (no kernel consent.exe
   correlation yet; planned).
-- Publisher/certificate extraction (WinVerifyTrust/CryptoAPI).
+- UNC targets and paths over 512 characters are parsed as unparsed/unsupported
+  rather than hashed; files over 512 MB or slow/oplocked files time out or skip
+  hashing with `hashStatus`; hashes are taken after the request and can differ
+  from what actually ran.
+- Publisher/certificate extraction (WinVerifyTrust/CryptoAPI) is not implemented,
+  so publisher/thumbprint criteria never match live records (`publisher` rules
+  are audit-only placeholders).
+- Attribution is console-session based and can blame the wrong user on RDP/fast
+  user switching; evidence is telemetry, not proof.
 - Blocking, dismissing, replacing `consent.exe`, secure-desktop UI, UAC registry
   changes, or service-launched user-session UI.
 - Name-to-SID rule criteria and per-user policy (rules are machine policy).
@@ -106,5 +141,6 @@ SudoletUI.exe --render-uac-preview .\uac-allow.png --demo allow
 ```
 
 Copy `packaging/uac-rules.example.json` to
-`C:\ProgramData\Sudolet\uac-rules.json` to try policy evaluation; the service's
-protected ACL lets SYSTEM/Administrators edit it.
+`C:\ProgramData\Sudolet\uac-rules.json` and set
+`HKLM\SOFTWARE\Policies\Sudolet\UAC Audit Enabled` (DWORD `1`) to try audit
+collection; the service's protected ACL lets SYSTEM/Administrators edit it.

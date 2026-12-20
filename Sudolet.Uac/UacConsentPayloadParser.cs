@@ -19,15 +19,15 @@ namespace Sudolet.Uac
 
     /// <summary>
     /// Parses the raw UserData of Microsoft-Windows-LUA ETW event 15028. The payload has a
-    /// version-specific binary header followed by UTF-16LE strings: the target path (twice)
-    /// and the quoted command line. The parser never trusts binary offsets; it bounds and
-    /// validates printable UTF-16LE string runs.
+    /// version-specific binary header followed by UTF-16LE strings: the target path twice
+    /// in a row and the quoted command line. No manifest template exists for this event, so
+    /// the parser scans bounded printable UTF-16LE runs instead of trusting binary offsets.
     /// </summary>
     public static class UacConsentPayloadParser
     {
         public const int MaximumPayloadBytes = 1024 * 1024;
         public const int MaximumStringLength = 4096;
-        public const int MaximumCandidates = 64;
+        public const int MaximumHolders = 128;
 
         public static UacConsentRequest? Parse(byte[]? raw)
         {
@@ -36,66 +36,65 @@ namespace Sudolet.Uac
                 return null;
             }
 
-            List<string> candidates = ExtractStrings(raw);
-            string? targetPath = null;
-            string? commandLine = null;
-            foreach (string candidate in candidates)
+            UacConsentRequest? fallback = null;
+            for (int alignment = 0; alignment < 2; alignment++)
             {
-                if (targetPath == null && IsDriveRootedTarget(candidate))
+                List<string> runs = ExtractStrings(raw, alignment);
+                for (int index = 0; index + 1 < runs.Count; index++)
                 {
-                    targetPath = candidate.Trim();
-                    continue;
+                    if (!string.Equals(runs[index], runs[index + 1], StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (!TryExtractTarget(runs[index], out string targetPath))
+                    {
+                        continue;
+                    }
+
+                    string? commandLine = FindCommandLine(runs, index + 2, targetPath);
+                    if (commandLine != null)
+                    {
+                        return new UacConsentRequest(targetPath, commandLine);
+                    }
+
+                    if (fallback == null)
+                    {
+                        fallback = new UacConsentRequest(targetPath, "\"" + targetPath + "\"");
+                    }
+
+                    index++;
                 }
-
-                if (commandLine == null && IsQuotedCommandLine(candidate))
-                {
-                    commandLine = candidate.TrimEnd('\0').Trim();
-                }
             }
 
-            if (targetPath == null || targetPath.Length == 0 || targetPath.Length > 512)
-            {
-                return null;
-            }
-
-            if (commandLine == null || commandLine.Length == 0 || commandLine.Length > MaximumStringLength)
-            {
-                commandLine = "\"" + targetPath + "\"";
-            }
-
-            return new UacConsentRequest(targetPath, commandLine);
+            return fallback;
         }
 
-        private static List<string> ExtractStrings(byte[] raw)
+        private static List<string> ExtractStrings(byte[] raw, int alignment)
         {
             List<string> strings = new List<string>();
-            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
-            for (int alignment = 0; alignment < 2 && strings.Count < MaximumCandidates; alignment++)
+            StringBuilder current = new StringBuilder();
+            for (int index = alignment; index + 1 < raw.Length && strings.Count < MaximumHolders; index += 2)
             {
-                StringBuilder current = new StringBuilder();
-                for (int index = alignment; index + 1 < raw.Length && strings.Count < MaximumCandidates; index += 2)
+                char character = (char)(raw[index] | (raw[index + 1] << 8));
+                if (IsStringCharacter(character))
                 {
-                    char character = (char)(raw[index] | (raw[index + 1] << 8));
-                    if (IsStringCharacter(character))
+                    if (current.Length < MaximumStringLength)
                     {
-                        if (current.Length < MaximumStringLength)
-                        {
-                            current.Append(character);
-                        }
-                        else
-                        {
-                            current.Clear();
-                        }
+                        current.Append(character);
                     }
                     else
                     {
-                        AddCurrent(current, strings, seen);
+                        current.Clear();
                     }
                 }
-
-                AddCurrent(current, strings, seen);
+                else
+                {
+                    AddCurrent(current, strings);
+                }
             }
 
+            AddCurrent(current, strings);
             return strings;
         }
 
@@ -104,12 +103,12 @@ namespace Sudolet.Uac
             return character >= 0x20 && character != '\u007f' && character != '\uFFFD' && !char.IsControl(character);
         }
 
-        private static void AddCurrent(StringBuilder current, List<string> strings, HashSet<string> seen)
+        private static void AddCurrent(StringBuilder current, List<string> strings)
         {
             if (current.Length >= 4 && current.Length <= MaximumStringLength)
             {
                 string value = current.ToString().Trim();
-                if (value.Length >= 4 && strings.Count < MaximumCandidates && seen.Add(value))
+                if (value.Length >= 4 && strings.Count < MaximumHolders)
                 {
                     strings.Add(value);
                 }
@@ -118,52 +117,92 @@ namespace Sudolet.Uac
             current.Clear();
         }
 
-        private static bool IsDriveRootedTarget(string value)
+        private static bool TryExtractTarget(string value, out string targetPath)
         {
+            targetPath = string.Empty;
             string candidate = value.Trim();
+            int start = -1;
+            if (candidate.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                start = 0;
+            }
+            else
+            {
+                for (int index = 0; index + 2 < candidate.Length; index++)
+                {
+                    if (char.IsLetter(candidate[index]) && candidate[index + 1] == ':' && candidate[index + 2] == '\\')
+                    {
+                        start = index;
+                        break;
+                    }
+                }
+            }
+
+            if (start < 0)
+            {
+                return false;
+            }
+
+            candidate = candidate.Substring(start).Replace('/', '\\');
             if (candidate.Length < 4 || candidate.Length > 512)
             {
                 return false;
             }
 
-            if (!char.IsLetter(candidate[0]) || candidate[1] != ':' || candidate[2] != '\\')
-            {
-                return false;
-            }
-
-            if (candidate.StartsWith("\"", StringComparison.Ordinal) || candidate.IndexOf('"', 2) >= 0)
-            {
-                return false;
-            }
-
             foreach (char character in candidate)
             {
-                if (char.IsControl(character))
+                if (char.IsControl(character) || character == '"')
                 {
                     return false;
                 }
             }
 
+            if (candidate.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                string[] parts = candidate.Split('\\');
+                if (parts.Length < 4 || parts[2].Length == 0 || parts[3].Length == 0)
+                {
+                    return false;
+                }
+            }
+
+            targetPath = candidate;
             return true;
         }
 
-        private static bool IsQuotedCommandLine(string value)
+        private static string? FindCommandLine(List<string> runs, int startIndex, string targetPath)
         {
-            string candidate = value.Trim();
-            if (candidate.Length < 5 || candidate[0] != '"' || !char.IsLetter(candidate[1]) || candidate[2] != ':' || candidate[3] != '\\')
+            string quotedTarget = "\"" + targetPath;
+            bool isMsi = targetPath.EndsWith(".msi", StringComparison.OrdinalIgnoreCase);
+            for (int index = startIndex; index < runs.Count; index++)
             {
-                return false;
-            }
-
-            foreach (char character in candidate)
-            {
-                if (char.IsControl(character))
+                string candidate = runs[index].Trim();
+                if (candidate.Length < 5 || candidate[0] != '"' || candidate.Length > MaximumStringLength)
                 {
-                    return false;
+                    continue;
+                }
+
+                if (candidate.StartsWith(quotedTarget, StringComparison.OrdinalIgnoreCase)
+                    || (isMsi && candidate.IndexOf(targetPath, StringComparison.OrdinalIgnoreCase) >= 0))
+                {
+                    bool safe = true;
+                    foreach (char character in candidate)
+                    {
+                        if (char.IsControl(character))
+                        {
+                            safe = false;
+                            break;
+                        }
+                    }
+
+                    if (safe)
+                    {
+                        return candidate;
+                    }
                 }
             }
 
-            return true;
+            return null;
         }
     }
 }

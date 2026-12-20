@@ -101,6 +101,11 @@ jobs:
           if-no-files-found: error
       - name: Publish service for end-to-end test
         run: dotnet publish Service/Service.csproj -c Release -r win-x64 --self-contained false -o artifacts/service
+      - name: Enable UAC audit mode for test service
+        shell: pwsh
+        run: |
+          New-Item -Path 'HKLM:\SOFTWARE\Policies\Sudolet' -Force | Out-Null
+          New-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Sudolet' -Name 'UAC Audit Enabled' -PropertyType DWord -Value 1 -Force | Out-Null
       - name: Install and start Sudolet service
         shell: pwsh
         run: |
@@ -120,47 +125,24 @@ jobs:
         env:
           SUDOLET_RUN_SERVICE_E2E: '1'
         run: dotnet test Sudolet.IntegrationTests/Sudolet.IntegrationTests.csproj -c Release -p:Platform=x64 --no-build --filter "FullyQualifiedName~ServiceEndToEndTests" --logger "console;verbosity=normal"
-      - name: UAC audit live probe (non-gating)
-        continue-on-error: true
+      - name: Verify Microsoft-Windows-LUA ETW manifest
         shell: pwsh
         run: |
-          # Disposable GitHub-hosted runner only: verify whether a denied standard-user
-          # elevation emits Microsoft-Windows-LUA 15028 captured by the audit service.
-          $sys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-          $before = (Get-ItemProperty -Path $sys).ConsentPromptBehaviorUser
-          $probeUser = 'SudoletUacProbe'
-          $probePass = 'Sl!ab12cd34X'
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          wevtutil gp Microsoft-Windows-LUA /ge:true /gm:true /f:xml > artifacts/lua-manifest.xml
-          net user $probeUser $probePass /add /expires:never | Out-Null
-          try {
-            Set-ItemProperty -Path $sys -Name ConsentPromptBehaviorUser -Value 0
-            $secure = ConvertTo-SecureString $probePass -AsPlainText -Force
-            $credential = New-Object System.Management.Automation.PSCredential -ArgumentList ('.\' + $probeUser), $secure
-            $inner = "try { Start-Process -FilePath cmd.exe -ArgumentList '/c exit 0' -Verb RunAs -Wait -ErrorAction Stop; exit 0 } catch { Write-Output `$_.Exception.Message; exit 1 }"
-            $probe = Start-Process -FilePath 'powershell.exe' -Credential $credential -ArgumentList @('-NoProfile', '-Command', $inner) -PassThru -Wait -WindowStyle Hidden
-            Write-Host "Probe exit code: $($probe.ExitCode)"
-            Start-Sleep -Seconds 3
-            $audit = 'C:\ProgramData\Sudolet\uac-audit.jsonl'
-            if (Test-Path -LiteralPath $audit) {
-              Write-Host '--- uac-audit.jsonl ---'
-              Get-Content -LiteralPath $audit | Select-Object -Last 5
-            } else {
-              Write-Host 'No uac-audit.jsonl produced by probe'
-            }
-            $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Sudolet'; Id = 201 } -MaxEvents 5 -ErrorAction SilentlyContinue
-            if ($events) { $events | Format-List TimeCreated, Message } else { Write-Host 'No Event Log 201 produced by probe' }
-          } finally {
-            Set-ItemProperty -Path $sys -Name ConsentPromptBehaviorUser -Value $before
-            net user $probeUser /delete | Out-Null
+          $manifest = & wevtutil.exe gp Microsoft-Windows-LUA /ge:true /gm:true /f:xml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $manifest | Set-Content -LiteralPath artifacts/lua-manifest.xml
+          $text = $manifest -join "`n"
+          if ($text -notmatch 'guid="93c05d69-51a3-485e-877f-1806a8731346"' -or $text -notmatch 'value="15028"') {
+            throw 'Microsoft-Windows-LUA manifest is missing provider GUID or event 15028.'
           }
-      - name: Upload UAC live probe evidence
+      - name: Upload LUA ETW manifest
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sudolet-uac-live-probe
+          name: sudolet-lua-manifest
           path: artifacts/lua-manifest.xml
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Stop and remove Sudolet service
         if: always()
         shell: pwsh

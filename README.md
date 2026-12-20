@@ -46,13 +46,15 @@ Implemented:
   the `runas` verb. `packaging/Register-SudoletShellVerbs.ps1` registers
   per-type "Run with Sudolet" shell verbs until the MSI owns this. Launcher
   policy and service-side target audit remain.
-- **UAC audit-mode MVP:** the service observes `Microsoft-Windows-LUA` ETW event
-  15028 through a bounded worker, evaluates JSON audit rules by path/SHA-256
-  (publisher fields ready, extraction pending), and records `UacAuditObserved`
-  (201) plus protected `uac-audit.jsonl`. A modern Idemeum-inspired Sudolet
-  consent preview is available via `SudoletUI.exe --uac-preview` and
-  `--render-uac-preview`. Audit mode does not replace, block, or manipulate
-  native UAC; see [docs/UAC-AUDIT-MODE.md](docs/UAC-AUDIT-MODE.md).
+- **UAC audit-mode MVP (opt-in):** the service observes Appinfo-verified
+  `Microsoft-Windows-LUA` ETW event 15028 through a bounded worker, evaluates JSON
+  audit rules by path/SHA-256 (publisher fields ready, extraction pending), and
+  records `UacAuditObserved` (201) plus protected `uac-audit.jsonl` when
+  `UAC Audit Enabled=1` is set (default off until a real capture fixture is
+  validated). A modern dark endpoint-privilege-style consent preview is available
+  via `SudoletUI.exe --uac-preview` and `--render-uac-preview`; snapshots from CI
+  are in the `sudolet-uac-preview` workflow artifact. Audit mode does not replace,
+  block, or manipulate native UAC; see [docs/UAC-AUDIT-MODE.md](docs/UAC-AUDIT-MODE.md).
 - US English UI strings; upstream da/de/fr resource files are not yet ported to
   the new WPF UI.
 - Dependency-free syslog transport replacing `SyslogNet.Client`.

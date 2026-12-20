@@ -14,6 +14,7 @@ namespace Sudolet.UI
             this.viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
             this.previewMode = previewMode;
             this.InitializeComponent();
+            this.MaxHeight = Math.Max(360, SystemParameters.WorkArea.Height - 32);
             this.DataContext = this.viewModel;
             this.viewModel.Requested += this.PromptRequested;
             this.viewModel.Cancelled += this.PromptCancelled;

@@ -93,15 +93,30 @@ namespace Sudolet.UI
 
         private static void CreateUacDemo(UacRuleAction decision, out UacRequestFacts facts, out UacRuleEvaluation evaluation)
         {
-            facts = new UacRequestFacts
+            if (decision == UacRuleAction.Deny)
             {
-                TargetPath = @"C:\Program Files\Contoso\Setup.exe",
-                CommandLine = "\"C:\\Program Files\\Contoso\\Setup.exe\" --install /quiet",
-                Publisher = "Contoso Software Ltd",
-                Sha256 = "6f1c5b2a9d0e4c7b8a3f2e1d0c9b8a7f6e5d4c3b2a1908f7e6d5c4b3a2918070",
-                UserName = "ACME\\jdoe",
-                SessionId = 2,
-            };
+                facts = new UacRequestFacts
+                {
+                    TargetPath = @"C:\Users\jdoe\AppData\Local\Temp\installer.exe",
+                    CommandLine = "\"C:\\Users\\jdoe\\AppData\\Local\\Temp\\installer.exe\" /S",
+                    Publisher = null,
+                    Sha256 = "9a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e2f4a6b8c0d2e4f6a8b0c2d4e6f8a0b",
+                    UserName = "ACME\\jdoe",
+                    SessionId = 2,
+                };
+            }
+            else
+            {
+                facts = new UacRequestFacts
+                {
+                    TargetPath = @"C:\Program Files\Contoso\Setup.exe",
+                    CommandLine = "\"C:\\Program Files\\Contoso\\Setup.exe\" --install /quiet",
+                    Publisher = "Contoso Software Ltd",
+                    Sha256 = "6f1c5b2a9d0e4c7b8a3f2e1d0c9b8a7f6e5d4c3b2a1908f7e6d5c4b3a2918070",
+                    UserName = "ACME\\jdoe",
+                    SessionId = 2,
+                };
+            }
 
             evaluation = new UacRuleEvaluation
             {
@@ -113,7 +128,7 @@ namespace Sudolet.UI
             if (decision == UacRuleAction.Allow)
             {
                 evaluation.MatchedRuleId = "allow-contoso-installer";
-                evaluation.MatchedRuleName = "Allow signed Contoso installers";
+                evaluation.MatchedRuleName = "Allow Contoso installers";
                 evaluation.MatchedAction = UacRuleAction.Allow;
             }
             else if (decision == UacRuleAction.Deny)

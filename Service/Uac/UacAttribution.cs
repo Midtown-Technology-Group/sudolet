@@ -76,15 +76,9 @@ namespace Sudolet
             return result;
         }
 
-        public static bool IsAppInfoProcess(int processId)
+        public static uint GetAppInfoProcessId()
         {
-            if (processId <= 0)
-            {
-                return false;
-            }
-
-            uint appInfoPid = GetServiceProcessId("Appinfo");
-            return (appInfoPid != 0) && (appInfoPid == (uint)processId);
+            return GetServiceProcessId("Appinfo");
         }
 
         private static uint GetServiceProcessId(string serviceName)

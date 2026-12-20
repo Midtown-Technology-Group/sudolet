@@ -40,21 +40,23 @@ namespace Sudolet.UI.Core
 
         public string AppName => string.IsNullOrWhiteSpace(this.facts.TargetPath)
             ? "Unknown application"
-            : Path.GetFileName(this.facts.TargetPath);
+            : SafeDisplay(Path.GetFileName(this.facts.TargetPath));
 
-        public string TargetPath => this.facts.TargetPath;
+        public string TargetPath => SafeDisplay(this.facts.TargetPath);
 
-        public string CommandLine => this.facts.CommandLine;
+        public string CommandLine => SafeDisplay(this.facts.CommandLine);
 
         public string PublisherText => string.IsNullOrWhiteSpace(this.facts.Publisher)
             ? UiStrings.UacPublisherUnknown
-            : UiStrings.UacPublisherPrefix + this.facts.Publisher;
+            : UiStrings.UacPublisherPrefix + SafeDisplay(this.facts.Publisher);
 
         public string HashText => string.IsNullOrWhiteSpace(this.facts.Sha256)
             ? UiStrings.UacHashUnavailable
-            : UiStrings.UacHashPrefix + this.facts.Sha256!.Substring(0, Math.Min(16, this.facts.Sha256!.Length)) + "…";
+            : UiStrings.UacHashPrefix + SafeDisplay(this.facts.Sha256!.Substring(0, Math.Min(16, this.facts.Sha256!.Length))) + "…";
 
-        public string UserText => UiStrings.UacUserPrefix + (string.IsNullOrWhiteSpace(this.facts.UserName) ? "Current user" : this.facts.UserName);
+        public string UserText => string.IsNullOrWhiteSpace(this.facts.UserName)
+            ? UiStrings.UacUserUnknown
+            : UiStrings.UacUserPrefix + SafeDisplay(this.facts.UserName);
 
         public string AuditBanner => UiStrings.UacAuditBanner;
 
@@ -73,10 +75,12 @@ namespace Sudolet.UI.Core
         };
 
         public string DecisionDetail => this.evaluation.MatchedRuleId == null
-            ? (this.evaluation.Decision == UacRuleAction.Prompt ? UiStrings.UacDefaultDecision : UiStrings.UacPromptTitleDecision)
+            ? (this.evaluation.Decision == UacRuleAction.Prompt
+                ? UiStrings.UacDefaultDecision
+                : "Default decision: " + this.evaluation.Decision.ToString().ToLowerInvariant())
             : (string.IsNullOrWhiteSpace(this.evaluation.MatchedRuleName)
-                ? this.evaluation.MatchedRuleId
-                : this.evaluation.MatchedRuleName + " (" + this.evaluation.MatchedRuleId + ")");
+                ? SafeDisplay(this.evaluation.MatchedRuleId)
+                : SafeDisplay(this.evaluation.MatchedRuleName) + " (" + SafeDisplay(this.evaluation.MatchedRuleId) + ")");
 
         public bool CanRequest => !string.IsNullOrWhiteSpace(this.ReasonText);
 
@@ -99,6 +103,24 @@ namespace Sudolet.UI.Core
         {
             this.Outcome = UacPromptOutcome.Cancelled;
             this.Cancelled?.Invoke(this, EventArgs.Empty);
+        }
+
+        private static string SafeDisplay(string? value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            System.Text.StringBuilder builder = new System.Text.StringBuilder(value!.Length);
+            foreach (char character in value)
+            {
+                bool unsafeCharacter = char.IsControl(character)
+                    || char.GetUnicodeCategory(character) == System.Globalization.UnicodeCategory.Format;
+                builder.Append(unsafeCharacter ? '?' : character);
+            }
+
+            return builder.ToString();
         }
     }
 }

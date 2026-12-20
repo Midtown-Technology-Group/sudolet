@@ -52,6 +52,8 @@ namespace Sudolet.UI.Core.Tests
         {
             CommandLineParseResult missing = CommandLineParser.Parse(new[] { "--render-uac-preview" });
             Assert.False(missing.Succeeded);
+            CommandLineParseResult missingWithDemo = CommandLineParser.Parse(new[] { "--render-uac-preview", "--demo", "allow" });
+            Assert.False(missingWithDemo.Succeeded);
 
             CommandLineParseResult valid = CommandLineParser.Parse(new[] { "--render-uac-preview", "/tmp/opencode/uac.png", "--demo", "deny" });
             Assert.True(valid.Succeeded);

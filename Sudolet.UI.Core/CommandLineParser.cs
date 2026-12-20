@@ -67,7 +67,7 @@ namespace Sudolet.UI.Core
 
             if (string.Equals(args[0], "--render-uac-preview", StringComparison.OrdinalIgnoreCase))
             {
-                if (args.Count < 2 || string.IsNullOrWhiteSpace(args[1]))
+                if (args.Count < 2 || string.IsNullOrWhiteSpace(args[1]) || args[1].StartsWith("--", StringComparison.Ordinal))
                 {
                     return new CommandLineParseResult(false, null, "An output PNG path is required after --render-uac-preview.", UiMode.RenderUacPreview);
                 }

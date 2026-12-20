@@ -27,12 +27,14 @@
   end-to-end test via `sc.exe`.
 
 ### Added
-- UAC audit-mode MVP: ETW `Microsoft-Windows-LUA` event 15028 capture in
-  `SudoletService` (bounded channel + worker), raw consent-payload parser,
-  SHA-256 target inspection, JSON audit rule engine (`Sudolet.Policy`), Event Log
-  ID 201 with redacted command-line summary, protected `uac-audit.jsonl`, CI
-  ETW-session verification, and a modern Sudolet-branded UAC consent preview
-  (`--uac-preview` / `--render-uac-preview`) with rendered PNG artifacts.
+- UAC audit-mode MVP (opt-in default disabled): Appinfo-PID-verified ETW
+  `Microsoft-Windows-LUA` event 15028 capture in `SudoletService` (bounded
+  channel + worker), raw consent-payload parser, timeout/capped SHA-256 target
+  inspection with `hashStatus`, JSON audit rule engine (`Sudolet.Policy`,
+  linear glob matcher, unknown-member/enum validation), Event Log ID 201 with
+  redacted summary and keyed command-line HMAC, protected `uac-audit.jsonl`, CI
+  ETW-session and manifest verification, and a modern dark Sudolet UAC consent
+  preview (`--uac-preview` / `--render-uac-preview`) with rendered PNG artifacts.
 - Audit mode is read-only; no UAC enforcement or secure-desktop interaction.
 
 ### Security

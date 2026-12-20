@@ -27,17 +27,21 @@ namespace Sudolet.Uac
 
         public int CommandLineLength { get; set; }
 
-        public string? CommandLineSha256 { get; set; }
+        public string? CommandLineHmac { get; set; }
 
         public string? Sha256 { get; set; }
+
+        public string HashStatus { get; set; } = "unavailable";
 
         public string? Publisher { get; set; }
 
         public string? SignerThumbprint { get; set; }
 
-        public string? UserName { get; set; }
+        public string? ConsoleUserName { get; set; }
 
-        public string? UserSid { get; set; }
+        public string? ConsoleUserSid { get; set; }
+
+        public string Attribution { get; set; } = "console_session";
 
         public int? SessionId { get; set; }
 
@@ -95,14 +99,34 @@ namespace Sudolet.Uac
                 "target=\"" + Sanitize(record.TargetPath, 512) + "\"",
                 "sha256=" + (record.Sha256 ?? "unavailable"),
                 "commandLineLength=" + record.CommandLineLength.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                "commandLineSha256=" + (record.CommandLineSha256 ?? "unavailable"),
+                "commandLineHmac=" + (record.CommandLineHmac ?? "unavailable"),
+                "hashStatus=" + Sanitize(record.HashStatus, 32),
                 "publisher=\"" + Sanitize(record.Publisher ?? string.Empty, 256) + "\"",
-                "user=\"" + Sanitize(record.UserName ?? string.Empty, 256) + "\"",
+                "attribution=" + Sanitize(record.Attribution, 32),
+                "consoleUser=\"" + Sanitize(record.ConsoleUserName ?? string.Empty, 256) + "\"",
                 "session=" + (record.SessionId.HasValue ? record.SessionId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "unknown"),
                 "wouldDecision=" + Sanitize(record.WouldDecision, 32),
                 "matchedRule=\"" + Sanitize(record.MatchedRuleId ?? string.Empty, 100) + "\"",
                 "matchedRuleName=\"" + Sanitize(record.MatchedRuleName ?? string.Empty, 160) + "\"",
                 "reason=\"" + Sanitize(record.Reason ?? string.Empty, 128) + "\"");
+        }
+
+        public static string ComputeHmacSha256(string value, byte[] key)
+        {
+            if (value == null)
+            {
+                throw new ArgumentNullException(nameof(value));
+            }
+
+            if (key == null || key.Length == 0)
+            {
+                throw new ArgumentException("A non-empty key is required.", nameof(key));
+            }
+
+            using (System.Security.Cryptography.HMACSHA256 hmac = new System.Security.Cryptography.HMACSHA256(key))
+            {
+                return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+            }
         }
 
         public static string Sanitize(string? value, int maximumLength)

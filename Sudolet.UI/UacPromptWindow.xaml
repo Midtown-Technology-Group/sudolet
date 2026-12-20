@@ -5,7 +5,6 @@
         Title="{x:Static core:UiStrings.UacPromptTitle}"
         Width="700"
         SizeToContent="Height"
-        MinHeight="560"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
         Background="#0B1022"
@@ -29,10 +28,13 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Border" Background="{TemplateBinding Background}" CornerRadius="12" Padding="{TemplateBinding Padding}">
+            <Border x:Name="Border" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="2" CornerRadius="12" Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Border" Property="BorderBrush" Value="#FDE68A" />
+              </Trigger>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Border" Property="Opacity" Value="0.9" />
               </Trigger>
@@ -40,7 +42,7 @@
                 <Setter TargetName="Border" Property="Opacity" Value="0.75" />
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
-                <Setter TargetName="Border" Property="Opacity" Value="0.4" />
+                <Setter TargetName="Border" Property="Opacity" Value="0.7" />
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -59,10 +61,13 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12" Padding="{TemplateBinding Padding}">
+            <Border x:Name="Border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="2" CornerRadius="12" Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
             <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Border" Property="BorderBrush" Value="#FDE68A" />
+              </Trigger>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Border" Property="Background" Value="#26325A" />
               </Trigger>
@@ -96,6 +101,7 @@
       </Ellipse.Effect>
     </Ellipse>
 
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="34,26,34,30">
       <DockPanel LastChildFill="False">
         <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
@@ -104,7 +110,7 @@
           </Border>
           <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
             <TextBlock Text="{x:Static core:UiStrings.AppName}" FontSize="17" FontWeight="SemiBold" Foreground="#FFFFFF" />
-            <TextBlock Text="Endpoint privilege control" FontSize="11" Foreground="#A5B4FC" />
+            <TextBlock Text="{x:Static core:UiStrings.UacProductDescriptor}" FontSize="11" Foreground="#A5B4FC" />
           </StackPanel>
         </StackPanel>
         <Border DockPanel.Dock="Right" CornerRadius="18" Padding="12,6" Background="#3A2A12" BorderBrush="#B45309" BorderThickness="1" VerticalAlignment="Center">
@@ -128,7 +134,7 @@
             <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
               <TextBlock Text="{Binding AppName}" FontSize="22" FontWeight="SemiBold" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis" />
               <TextBlock Text="{Binding PublisherText}" FontSize="12" Foreground="#7DD3FC" Margin="0,3,0,0" />
-              <TextBlock Text="{Binding TargetPath}" FontSize="11" Foreground="#94A3B8" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding TargetPath}" FontSize="11" Foreground="#94A3B8" Margin="0,4,0,0" TextWrapping="Wrap" />
             </StackPanel>
           </Grid>
 
@@ -137,7 +143,9 @@
           <Border Margin="0,14,0,0" Padding="12" CornerRadius="12" Background="#0A1024" BorderBrush="#243055" BorderThickness="1">
             <StackPanel>
               <TextBlock Text="{x:Static core:UiStrings.UacCommandLabel}" FontSize="10" FontWeight="SemiBold" Foreground="#7DD3FC" />
-              <TextBlock Text="{Binding CommandLine}" FontFamily="Consolas" FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,5,0,0" MaxHeight="54" />
+              <ScrollViewer MaxHeight="76" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,5,0,0">
+                <TextBlock Text="{Binding CommandLine}" FontFamily="Consolas" FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap" />
+              </ScrollViewer>
             </StackPanel>
           </Border>
 
@@ -181,7 +189,7 @@
           <TextBlock Text="{x:Static core:UiStrings.UacReasonLabel}" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" Margin="0,18,0,7" />
           <Border CornerRadius="12" Background="#0A1024" BorderBrush="#33406B" BorderThickness="1">
             <Grid>
-              <TextBox Text="{Binding ReasonText, UpdateSourceTrigger=PropertyChanged}" MinHeight="62" MaxLength="300" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="Transparent" Foreground="#FFFFFF" CaretBrush="#7DD3FC" BorderThickness="0" Padding="12,10" FontSize="13" />
+              <TextBox Text="{Binding ReasonText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{x:Static core:UiStrings.UacReasonLabel}" MinHeight="62" MaxLength="300" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="Transparent" Foreground="#FFFFFF" CaretBrush="#7DD3FC" BorderThickness="0" Padding="12,10" FontSize="13" />
               <TextBlock Text="{x:Static core:UiStrings.UacReasonHint}" Foreground="#64748B" FontSize="13" Margin="14,11,0,0" IsHitTestVisible="False">
                 <TextBlock.Style>
                   <Style TargetType="TextBlock">
@@ -200,11 +208,12 @@
           <TextBlock Text="{Binding ResultMessage}" FontSize="11" Foreground="#A5B4FC" Margin="0,8,0,0" MinHeight="15" TextWrapping="Wrap" />
 
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
-            <Button Content="{x:Static core:UiStrings.UacCancel}" Command="{Binding CancelCommand}" Style="{StaticResource UacSecondaryButton}" MinWidth="110" />
-            <Button Content="{x:Static core:UiStrings.UacRequestAccess}" Command="{Binding RequestCommand}" Style="{StaticResource UacPrimaryButton}" MinWidth="170" Margin="12,0,0,0" />
+            <Button Content="{x:Static core:UiStrings.UacCancel}" Command="{Binding CancelCommand}" Style="{StaticResource UacSecondaryButton}" MinWidth="110" IsCancel="True" />
+            <Button Content="{x:Static core:UiStrings.UacRequestAccess}" Command="{Binding RequestCommand}" Style="{StaticResource UacPrimaryButton}" MinWidth="170" Margin="12,0,0,0" IsDefault="True" />
           </StackPanel>
         </StackPanel>
       </Border>
     </StackPanel>
+    </ScrollViewer>
   </Grid>
 </Window>

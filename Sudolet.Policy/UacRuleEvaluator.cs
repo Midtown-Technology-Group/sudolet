@@ -2,7 +2,6 @@ namespace Sudolet.Policy
 {
     using System;
     using System.Collections.Generic;
-    using System.Text.RegularExpressions;
 
     public static class UacRuleEvaluator
     {
@@ -189,8 +188,40 @@ namespace Sudolet.Policy
                 throw new ArgumentNullException(nameof(value));
             }
 
-            string regex = "^" + Regex.Escape(pattern).Replace("\\*", ".*").Replace("\\?", ".") + "$";
-            return Regex.IsMatch(value, regex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+            int patternIndex = 0;
+            int valueIndex = 0;
+            int starIndex = -1;
+            int starValueIndex = 0;
+            while (valueIndex < value.Length)
+            {
+                if (patternIndex < pattern.Length
+                    && (pattern[patternIndex] == '?' || char.ToUpperInvariant(pattern[patternIndex]) == char.ToUpperInvariant(value[valueIndex])))
+                {
+                    patternIndex++;
+                    valueIndex++;
+                }
+                else if (patternIndex < pattern.Length && pattern[patternIndex] == '*')
+                {
+                    starIndex = patternIndex++;
+                    starValueIndex = valueIndex;
+                }
+                else if (starIndex >= 0)
+                {
+                    patternIndex = starIndex + 1;
+                    valueIndex = ++starValueIndex;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            while (patternIndex < pattern.Length && pattern[patternIndex] == '*')
+            {
+                patternIndex++;
+            }
+
+            return patternIndex == pattern.Length;
         }
 
         public static string NormalizePath(string? path)

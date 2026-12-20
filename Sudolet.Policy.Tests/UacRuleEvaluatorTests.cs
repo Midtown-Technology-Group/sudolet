@@ -130,6 +130,35 @@ namespace Sudolet.Policy.Tests
         }
 
         [Fact]
+        public void Pathological_wildcard_evaluates_without_throwing_or_backtracking_forever()
+        {
+            string pattern = @"C:\Users\*\AppData\*\*.exe";
+            string value = @"C:\Users\" + new string('a', 2000) + @"\AppData\" + new string('b', 2000) + @"\tool.exe";
+            Assert.True(UacRuleEvaluator.WildcardMatch(pattern, value));
+            Assert.False(UacRuleEvaluator.WildcardMatch(@"C:\Users\*\X\*.exe", value));
+        }
+
+        [Fact]
+        public void Rule_validation_rejects_undefined_enum_values()
+        {
+            UacRuleSet badMode = RuleSet();
+            badMode.Mode = (UacControlMode)99;
+            Assert.Equal("invalid_mode", UacRuleStore.Validate(badMode));
+
+            UacRuleSet badAction = RuleSet();
+            badAction.DefaultDecision = (UacRuleAction)99;
+            Assert.Equal("invalid_default_decision", UacRuleStore.Validate(badAction));
+
+            UacRuleSet badRuleAction = RuleSet(new UacRuleDefinition
+            {
+                Id = "bad-action",
+                Action = (UacRuleAction)99,
+                Match = new UacRuleMatch { Path = "*.exe" },
+            });
+            Assert.Equal("invalid_rule", UacRuleStore.Validate(badRuleAction));
+        }
+
+        [Fact]
         public void Rule_validation_rejects_invalid_hashes_empty_match_duplicate_ids_and_limits()
         {
             Assert.NotNull(UacRuleStore.Validate(new UacRuleSet
@@ -194,6 +223,12 @@ namespace Sudolet.Policy.Tests
                 Assert.True(missing.Succeeded);
                 Assert.False(missing.FileExists);
                 Assert.Equal(UacControlMode.Audit, missing.Rules.Mode);
+
+                File.WriteAllText(path, "{\"version\":1,\"mode\":\"audit\",\"typo\":true,\"rules\":[]}");
+                UacRuleLoadResult unknownMember = UacRuleStore.Load(path);
+                Assert.False(unknownMember.Succeeded);
+                Assert.Equal("invalid_json", unknownMember.Error);
+                Assert.Empty(unknownMember.Rules.Rules);
             }
             finally
             {
