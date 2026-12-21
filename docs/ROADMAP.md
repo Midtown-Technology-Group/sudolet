@@ -1,5 +1,8 @@
 # Sudolet roadmap
 
+Planning is split by parallel lane in [WORKSTREAMS.md](WORKSTREAMS.md); kernel
+driver work is gated by [ADR 0001](adr/0001-kernel-driver-gate.md).
+
 ## Milestone 1 (implemented; GitHub Windows runner tests pass; VM matrix pending)
 - Fork and rebrand Make Me Admin 2.5.0 as Sudolet (GPLv3; see NOTICE).
 - Port active projects to .NET 10 (`net10.0-windows`, SDK-style projects).
@@ -47,15 +50,29 @@
 - Deferred: WinVerifyTrust publisher/thumbprint extraction, kernel
   `consent.exe` correlation/outcome (elevated/cancelled) and requester-session
   attribution, kernel/Elevated-start fallback, audit activity viewer/pipe API,
-  and Windows 10/11 + Server + Defender/Huntress EDR validation.
+  Administrator Protection 15031/15032 validation (Windows 11), and Windows
+  10/11 + Server + Defender/Huntress EDR validation.
 
-## Milestone 4: UAC enforcement/replacement (not started; audit mode only in MVP)
-- Hold/dismiss native UAC prompt; show Sudolet reason/approval dialog in the user session.
-- Evaluate policy/approval, complete elevation (service-launched elevated process or generated
-  one-time credential), clean up membership/credential, and enforce timeout/logoff.
-- Log decision, target identity, reason, elevation method, process lifetime; forward to WEF/SIEM.
-- Security review: code signing, secure-desktop behavior, named-pipe ACLs, tamper resistance,
-  privilege boundaries, offline/domain behavior, EDR compatibility.
+## Milestone 4: UAC brokering and elevation (redesigned; not started)
+
+The original prompt-dismissal design is superseded by the 2026-12-21 peer
+convergence. Preserve native Windows UAC and its secure desktop; do not hook
+`consent.exe`, automate or dismiss prompts, or ship a security-control bypass.
+
+- Start with explicit, user-initiated service-brokered elevation (for example a
+  "Run with Sudolet" shell verb or UI request). The service validates the
+  caller, authenticates when policy requires it, evaluates policy on the
+  canonical target identity from one handle, and records the decision.
+- Any privileged launch or exemption mechanism must use supported Windows
+  mechanisms and undergo a separate security and signing review; no generated
+  one-time credentials without that review.
+- Service-side authentication (protocol v2) is a prerequisite; UI-only
+  `RequireAuthenticationForPrivileges` is not a security boundary.
+- Log decision, canonical target identity, reason, elevation method, process
+  lifetime; forward to WEF/SIEM; enforce timeout/logoff cleanup.
+- Security review: code signing, native UAC/secure-desktop behavior, named-pipe
+  ACLs, tamper resistance, privilege boundaries, offline/domain behavior, EDR
+  compatibility, and Administrator Protection interaction.
 
 ## Windows test matrix
 - Windows 10 22H2, Windows 11 23H2/24H2+; Server 2016/2019/2022 if server use is in scope.

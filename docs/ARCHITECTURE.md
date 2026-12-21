@@ -147,3 +147,6 @@ a service-created elevated token is the longer-term design (Milestone 4).
   audit rules; see [UAC-AUDIT-MODE.md](UAC-AUDIT-MODE.md). Enforcement,
   secure-desktop work, WinVerifyTrust publisher extraction, kernel consent.exe
   correlation, and service-launched user UI are not implemented.
+- Kernel driver work is gated by [ADR 0001](adr/0001-kernel-driver-gate.md) and
+  tracked in [WORKSTREAMS.md](WORKSTREAMS.md); the service currently has no
+  kernel driver. UAC audit remains user-mode ETW observation only.

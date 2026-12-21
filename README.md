@@ -18,7 +18,9 @@ the UI view-model tests pass, and Windows integration tests run on GitHub-hosted
 `windows-2025` runners (in-process pipe/ACL/user tests and storage ACL tests).
 This is **not yet production-ready**: domain/RDP/UAC flows, a standard-user
 interactive desktop, the WiX installer, signing, and release pipeline still
-need Windows VM validation. See [docs/ROADMAP.md](docs/ROADMAP.md).
+need Windows VM validation. See [docs/ROADMAP.md](docs/ROADMAP.md); kernel driver
+work is gated by [ADR 0001](docs/adr/0001-kernel-driver-gate.md) and split into
+[workstreams](docs/WORKSTREAMS.md).
 
 Implemented:
 - .NET 10 (`net10.0-windows`), x64, SDK-style projects.
@@ -61,7 +63,7 @@ Implemented:
 
 Not implemented yet:
 - Shell-verb registration, service-side target audit/policy for the `--run`
-  launcher, and UAC enforcement/replacement (audit mode only).
+  launcher, and UAC brokering/elevation (audit mode only).
 - Windows service end-to-end tests, MSI packaging, code signing, release
   automation, and localized UI strings.
 
@@ -70,8 +72,9 @@ Not implemented yet:
 Requires the .NET 10 SDK.
 
 ```bash
-dotnet build Sudolet.sln -c Release
-dotnet test Sudolet.sln -c Release
+dotnet restore Sudolet.sln --locked-mode --nologo
+dotnet build Sudolet.sln -c Release --no-restore -warnaserror
+dotnet test Sudolet.sln -c Release --no-build
 ```
 
 `EnableWindowsTargeting` is set so Windows-targeted projects also build on Linux
