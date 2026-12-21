@@ -6,8 +6,11 @@ under the same license.
 ## Development
 
 - Use the .NET 10 SDK.
-- Build with zero warnings: `dotnet build Sudolet.sln -c Release -warnaserror`
-- Run tests: `dotnet test Sudolet.sln -c Release`
+- Restore locked dependencies: `dotnet restore Sudolet.sln --locked-mode --nologo`
+  (after changing a package reference, run `dotnet restore` without `--locked-mode`
+  and commit the updated `packages.lock.json` files).
+- Build with zero warnings: `dotnet build Sudolet.sln -c Release --no-restore -warnaserror`
+- Run tests: `dotnet test Sudolet.sln -c Release --no-build`
 - On Windows, set `SUDOLET_RUN_WINDOWS_INTEGRATION=1` to run the live pipe,
   local-user, Administrators-group, and ProgramData storage tests. The
   installed-service test additionally needs a published `SudoletService.exe`
