@@ -34,9 +34,10 @@ source.
 - Windows integration and installed-service end-to-end tests run on GitHub-hosted
   `windows-2025` runners, but there is no non-elevated interactive desktop/RDP/
   domain VM security validation, pipe protocol fuzzing, or EDR testing yet.
-- Server verification in the UI checks the server executable path; it does not
-  yet verify a signed binary or token SID because the service executable path is
-  expected to be in an administrator-only install directory.
+- Server verification in the client checks that the named pipe is owned by
+  `NT AUTHORITY\SYSTEM` (`SystemPipeOwnerVerifier`); it does not verify a signed
+  binary, token SID, or the service executable path. The service executable is
+  expected to be installed in an administrator-only directory.
 - Installer ACLs, service hardening (e.g. SID type), signing, and key management
   are not yet implemented.
 - `RequireAuthenticationForPrivileges` is currently enforced by the UI process
@@ -44,7 +45,7 @@ source.
   policy is enforced by the service). A service-validated credential proof is
   planned.
 - UAC audit mode is read-only ETW observation plus rules preview; it does not
-  block or replace native UAC. UAC enforcement/replacement is not implemented.
+  block or replace native UAC. UAC brokering/elevation is not implemented.
 - The `--run` launcher validates local targets, rejects unsafe batch arguments
   and environment-derived `cmd`/`msiexec` paths, shows the full resolved command,
   and launches through `ShellExecuteEx("runas")` owned by the main window. Service-

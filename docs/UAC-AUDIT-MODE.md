@@ -89,7 +89,8 @@ Model (JSON uses string enums):
 `SudoletUI.exe --uac-preview [--demo allow|deny|prompt]` opens a modern
 Sudolet-branded consent card showing app name, publisher, path, resolved command,
 would-be rule decision (green allow, red deny, violet prompt), audit banner, and
-a reason field. It is a preview of the future replacement prompt; every window
+a reason field. It is a preview of a future user-initiated Sudolet approval card;
+every window
 carries the ribbon `Audit mode preview: native Windows UAC is unchanged and no
 rule is enforced yet.`
 

@@ -1,26 +1,30 @@
 # Sudolet kernel driver (Rust) specification
 
-Status: proposed, not implemented  
+Status: proposed, **gated** — no implementation approved
 Audience: implementing engineers or delegated agents working on Sudolet  
 Related: [ARCHITECTURE.md](ARCHITECTURE.md), [UAC-AUDIT-MODE.md](UAC-AUDIT-MODE.md),
-[ROADMAP.md](ROADMAP.md)
+[ROADMAP.md](ROADMAP.md), [ADR 0001](adr/0001-kernel-driver-gate.md),
+[WORKSTREAMS.md](WORKSTREAMS.md)
 
-## 1. Purpose
+## 1. Purpose and current decision
 
 Sudolet is currently a user-mode .NET 10 elevation and UAC-audit tool: a
 `LocalSystem` service, a standard-user WPF UI, named-pipe IPC, and read-only
-`Microsoft-Windows-LUA` ETW observation. UAC enforcement/elevation remains
-user-mode work (Milestone 4).
+`Microsoft-Windows-LUA` ETW observation. The service also already runs kernel
+process ETW (`Sudolet Process Watch` plus `Microsoft-Windows-Kernel-Process`)
+for its elevated-process logging path.
 
 Some future EPM capabilities may require kernel visibility or enforcement that
 user-mode ETW, Windows Event Log, WDAC, and AppLocker cannot provide. This
-specification defines the first Rust kernel component for that need: a small,
-defensive, auditable, default-off driver with a deliberately narrow contract.
+specification is the safety and engineering contract for a possible Rust kernel
+component. **It is not authorization to start driver code.**
 
-**Do not build this driver until a concrete use case cannot be met with
-user-mode telemetry, AppLocker, WDAC, or an existing Windows primitive.**
-Building a driver adds signing, compatibility, performance, and attack-surface
-costs that must be justified before implementation.
+The driver gate and its evidence requirements are in
+[ADR 0001](adr/0001-kernel-driver-gate.md). Both peer reviews (Opus 5.6 and
+Astra 6.3, 2026-12-21) agreed that the next milestone should prove and harden
+user-mode UAC evidence, target identity, IPC authentication, and brokered
+launch behavior before adding kernel complexity. Rust remains the preferred
+language for a lab feasibility spike; production Rust needs a second gate.
 
 ## 2. Safety and authorization boundaries
 
@@ -44,84 +48,114 @@ The driver and its service MUST NOT:
   or write executable memory;
 - exfiltrate data; all telemetry goes only to the local Sudolet service.
 
-The driver MUST NOT grant elevation or replace the native UAC prompt. UAC
-brokering, reason collection, temporary membership/token handling, and secure
-desktop behavior stay in user-mode components and keep their existing review
-requirements.
+The driver MUST NOT grant elevation, dismiss or replace the native UAC prompt,
+or inject into `consent.exe` or the secure desktop. UAC brokering stays in
+user-mode components and preserves native Windows security controls; see the
+revised Milestone 4 in [ROADMAP.md](ROADMAP.md).
 
 If a task appears to require any prohibited capability, stop and escalate to the
 repository owner rather than implementing it.
 
-## 3. Architecture and trust boundaries
+## 3. Why a driver might be needed later
+
+Before any driver source is approved, a named requirement must be measured and
+reproduced on an isolated Windows VM, and user-mode or built-in alternatives
+must be shown insufficient:
+
+- existing service kernel ETW process coverage (`Sudolet Process Watch`,
+  `Microsoft-Windows-Kernel-Process`)
+- Security Event Log process creation (4688) and existing UAC ETW events
+- AppLocker for application execution control
+- App Control for Business (WDAC) for stronger application control
+- user-initiated service-brokered launch flows that leave native UAC untouched
+
+The driver is not a replacement for UAC, AppLocker, or WDAC. If the evidence
+does not show a concrete gap, close the driver workstream as not justified.
+
+## 4. Architecture and trust boundaries
 
 ```
 Sudolet.UI (standard user)
         |
-Sudolet.Service (LocalSystem) -------- audit storage / policy / UAC audit
+Sudolet.Service (LocalSystem) -------- audit / policy / brokered launch
         |
-        | DeviceIoControl, SDDL restricted to SYSTEM/Administrators
+        | DeviceIoControl, SDDL restricted to SYSTEM
         v
 SudoletKernel.sys (Rust, no_std) ---- documented kernel callbacks
 ```
 
 Components:
 
-- **`SudoletService`** (existing C# service): owns policy, the driver session,
-  audit records, and user-mode enrichment. It is the only intended driver
-  client.
-- **`SudoletKernel.sys`** (new Rust driver): registers only the documented
-  callbacks needed for the approved phase, copies fixed-size telemetry into a
+- **`SudoletService`** (existing C# service): the only intended driver client;
+  owns policy, driver session, audit records, and user-mode enrichment.
+- **`SudoletKernel.sys`** (future Rust driver): registers only the documented
+  callbacks required by the approved phase, copies fixed-size telemetry into a
   bounded ring buffer, and serves a small versioned control device.
-- **`Sudolet.Kernel.Contracts`** (future C# library): versioned DTOs and
-  constants shared with the service. Keep the wire format explicit,
-  fixed-width, and `repr(C)`.
+- **`Sudolet.Kernel.Contracts`** (future C# library): explicit, versioned,
+  fixed-width `repr(C)` wire DTOs shared with the service.
 
 Trust assumptions:
 
-- Standard local users are untrusted. They cannot open the driver device or
-  send IOCTLs.
-- Local administrators are trusted for installation, uninstallation, and
-  service administration, matching Windows administration trust. The driver
-  still must not expose general-purpose kernel code execution.
-- The service is trusted, but the driver must validate every message as if it
-  were untrusted: lengths, versions, counts, and buffer alignment.
-- If the service disconnects or stops, the driver must remain stable and
-  release resources. Telemetry-only phases never block on the service.
+- Standard local users are untrusted and cannot open the driver device or send
+  IOCTLs.
+- The device SDDL grants access only to `SYSTEM` (the service account).
+  Administrators retain normal Windows administration rights to install, stop,
+  or remove the driver; that administrative trust is explicit and separate from
+  device access. Document that distinction in the INF/README.
+- The service is trusted, but the driver validates every message as untrusted:
+  lengths, versions, counts, alignment, and flags.
+- Device reachability uses an explicit DOS device symlink (for the service's
+  Win32 handle) with `FILE_DEVICE_SECURE_OPEN`; the symlink is convenience, not
+  access control.
+- If the service disconnects or stops, the driver remains stable and releases
+  resources. Telemetry phases never block on the service.
 - Future enforcement must define fail-open vs fail-closed behavior explicitly.
-  Default is fail-open on service loss to preserve endpoint availability, with
-  an opt-in policy for stricter deployments.
+  Default is fail-open on service loss; no enforcement is implemented by the
+  first driver phases.
 
-## 4. Scope by phase
+## 5. Scope by phase
 
-### Phase 0: feasibility and toolchain proof (required first)
+### Phase 0: lab-only feasibility spike (requires gate approval)
 
-- Prove a minimal Rust `no_std` KMDF/WDF driver builds with the pinned WDK and
-  Rust toolchain and loads/unloads in an isolated test-signed Windows 11 VM.
-- Confirm `windows-drivers-rs` (or the selected WDK bindings) covers every
-  required callback and WDF API. Record missing bindings before choosing a
-  fallback.
+- Build a minimal Rust `no_std` KMDF/WDF lab driver with the pinned WDK and Rust
+  toolchain, load/unload it in a test-signed offline Windows 11 x64 VM, and
+  answer only `IOCTL_SUDOLET_QUERY_ABI`.
+- This is an isolated lab proof, not a production device or a final event ABI.
+  Do not add telemetry callbacks, configuration IOCTLs, enforcement, or a
+  service integration in Phase 0.
+- Confirm `windows-drivers-rs` coverage for every required callback and WDF API,
+  pin its version/build, and document gaps. Microsoft describes the project as
+  early-stage and not yet recommended for production; production Rust requires
+  a second maintainability/support gate.
 - A small isolated C ABI shim is acceptable only for an API the Rust bindings
-  cannot express; no business logic in the shim.
-- No production device, no service integration, no signing purchase yet.
+  cannot express, and only after explicit review; no business logic in the shim.
+- No signing purchase, EV certificate, or Partner Center work in Phase 0.
 
-### Phase 1: read-only process telemetry (first usable scope)
+### Phase 1: read-only process telemetry (only after gate + transport approval)
 
 - Register documented process creation/termination notifications.
-- Publish fixed-size process events to the service through a bounded ring buffer.
-- Service enriches events in user mode (user/SID/session, image metadata,
-  signature/publisher, SHA-256) using existing safe patterns.
-- No blocking, no enforcement, no file/registry/network callbacks.
-- Driver is opt-in and disabled by default.
+- Publish fixed-size process events to the service through a bounded ring buffer
+  using batched polling with sequence numbers and drop accounting. Add a pended
+  request/inverted-call path only if measured latency requires it.
+- Process records must include, at minimum: ABI version, record type, sequence,
+  event timestamp, process ID, creator PID (where available, distinct from the
+  parent process), parent PID, process creation time, session ID if safely
+  available, token elevation type if safely available, and a bounded explicit
+  UTF-16 image path with truncation flag. Unresolved fields remain `unknown`.
+- Resolve user/SID/session, signature/publisher, and hashes in user mode using
+  safe patterns; do not parse the PEB in the kernel. Accept that post-event
+  enrichment can be raced by short-lived processes or file replacement and
+  label the evidence accordingly.
+- No blocking, no enforcement, no file/registry/network callbacks. Driver is
+  opt-in and disabled by default.
 
-### Phase 2: hardening and operational readiness
+### Phase 2: qualification and operational readiness
 
-- Versioned ABI negotiation, queue overflow counters, health/status query,
-  clean unload under load, service stop/restart behavior.
-- Windows CI compilation/static checks; Driver Verifier and load/unload stress
-  in a disposable Windows VM.
-- Performance baseline and documented event-loss behavior under load.
-- Prepare EV certificate + Microsoft Hardware Developer Program signing path;
-  keep test signing confined to lab VMs.
+- Expand compatibility, performance, and security qualification beyond the
+  first usable implementation: supported OS matrix (Windows 10 22H2, Windows 11
+  23H2+, supported Server editions; x64 first, ARM64 only if explicitly in
+  scope), servicing/rollback behavior, HLK/WHCP qualification, and production
+  signing approval.
 
 ### Phase 3: enforcement or additional callback classes (separate approval)
 
@@ -134,9 +168,9 @@ creation callback; any future enforcement must evaluate an immutable policy
 snapshot in kernel mode with bounded work, no deadlock path, and a documented
 fail-safe policy.
 
-## 5. Rust implementation requirements
+## 6. Rust implementation requirements
 
-Repository layout (to be added only when Phase 0 starts):
+Repository layout (added only when Phase 0 is approved):
 
 ```text
 drivers/
@@ -155,121 +189,136 @@ drivers/
 
 Required properties:
 
-- `#![no_std]`, panic = abort, no unwinding, no dynamic allocation in hot
-  callbacks unless a bounded allocation is proven necessary and reviewed.
-- Prefer no heap at all. If a kernel allocation is unavoidable, use tagged,
-  bounded WDK allocations and free on every error path.
+- `#![no_std]`, no unwinding, no dynamic code, no allocations in hot callbacks
+  unless a bounded allocation is proven necessary and reviewed. Prefer no heap.
+  If allocation is unavoidable, use tagged bounded WDK allocations and free on
+  every error path.
+- Define panic behavior explicitly: `panic = "abort"` alone is not a kernel
+  policy. Establish a reviewed panic handler/fatal behavior for the driver,
+  verify it under WDK/Rust support, and never allow unwinding across FFI.
 - No `static mut`; use kernel spinlocks/interlocked operations with documented
-  lock ordering. Do not call blocking APIs at DISPATCH_LEVEL.
+  lock ordering. Document IRQL for every path and never call blocking APIs at
+  DISPATCH_LEVEL.
 - Every `unsafe` block carries a `// SAFETY:` invariant explaining validity,
   lifetime, alignment, and IRQL assumptions. Keep `unsafe` in small wrappers.
-- `#[repr(C)]` ABI structs use explicit integer widths and reserved fields;
-  reject unknown flags/versions rather than guessing.
+- `#[repr(C)]` ABI structs use explicit integer widths, reserved fields, and
+  explicit validation. Validate all input/output lengths and reject unknown
+  flags/versions.
 - Fixed-size event records only. No kernel pointers in shared buffers. Zero
   initialize output buffers; copy with validated lengths.
 - No floating point, recursion, large stack buffers, or unbounded loops in
-  callbacks. Cap every queue and work item.
-- Kernel event path must be non-blocking: enqueue or increment a drop counter;
-  never wait for user mode while holding a lock or in a process callback.
+  callbacks. Cap every queue/work item and expose a numeric event-loss budget;
+  silently dropped events are not acceptable. Set the budget before enabling
+  enforcement.
 - Use only documented, version-independent WDK APIs. Do not depend on
-  unexported symbols, OS build-specific struct layouts, or patch guards.
-- Logging goes through the service. The driver should not write secrets or
-  user command lines into kernel buffers.
+  unexported symbols, OS build-specific struct layouts, or PatchGuard
+  assumptions. Verify linker requirements such as `/INTEGRITYCHECK` for the
+  chosen process callback APIs in Phase 0.
+- Unload/teardown order is explicit: stop accepting IOCTLs, unregister
+  callbacks, wait for in-flight callback/IO work to drain, flush/free queues,
+  release resources, delete the device/symlink. Test unload under load.
+- Logging goes through the service. The driver must not write secrets or raw
+  command lines into kernel buffers.
 
 ### Device and IOCTL contract
 
-- Control device: `\Device\SudoletKernel` with a security descriptor granting
-  full control only to `SYSTEM` and `BUILTIN\Administrators`. Do not expose a
-  DOS device symlink unless the service requires one; open the device directly
-  from the `LocalSystem` service.
+- Control device `\Device\SudoletKernel` exposed by a DOS symlink only when
+  needed for the service's Win32 handle, with SDDL granting access only to
+  `SYSTEM` and `FILE_DEVICE_SECURE_OPEN`. The service opens the device as
+  `LocalSystem`; administrators do not get direct device access.
 - Use `METHOD_BUFFERED` IOCTLs with explicit input/output sizes. Reject zero,
   short, oversized, and mismatched buffers.
-- Initial allowlisted IOCTLs:
+- Initial allowlist:
   - `IOCTL_SUDOLET_QUERY_ABI`: returns ABI version, capability flags, and
-    struct sizes.
-  - `IOCTL_SUDOLET_SET_CONFIG`: telemetry enable/disable and bounded queue
-    limits; validates all fields.
-  - `IOCTL_SUDOLET_GET_EVENTS`: returns a bounded batch of fixed-size records
-    plus dropped-event counter and sequence number.
-  - `IOCTL_SUDOLET_RESET_STATE`: clears queued telemetry for tests/service
-    restart (no security-impacting state).
+    struct sizes (Phase 0 lab only).
+  - After Phase 1 approval: `IOCTL_SUDOLET_GET_EVENTS` returns a bounded batch
+    of fixed-size records, sequence number, and drop counters.
+- `SET_CONFIG` and `RESET_STATE` are deferred until a concrete requirement
+  exists; never add a telemetry-wipe or arbitrary-control primitive by default.
 - Explicitly forbidden IOCTLs: read/write kernel memory, read/write arbitrary
   process memory, open/protect/terminate arbitrary processes, duplicate or
   modify tokens, load drivers/images, set callbacks by address, or execute
   supplied code.
 - The service must handle `STATUS_BUFFER_TOO_SMALL`, `STATUS_INVALID_PARAMETER`,
   and device removal without crashing. The driver must handle service closure
-  while requests are pending.
+  and cancellations without leaks or hangs.
 
-### Process event record (Phase 1 minimum)
+### Process event record (finalized only after Phase 1 requirements)
 
-The exact ABI is finalized in Phase 0, but each record must include:
+Each record must be fixed-size and bounded, with explicit length/truncation
+flags; it must not include raw user command lines or secrets. User-mode
+enrichment supplies user/SID/session, signature/publisher, and hashes where
+required. If an image path or identity cannot be resolved safely, record
+`unknown` rather than guessing.
 
-- ABI version and record type
-- sequence number
-- event timestamp (kernel UTC)
-- process ID and parent process ID
-- process creation time (to reduce PID-reuse ambiguity)
-- bounded fixed-size image path (UTF-16, explicitly length-prefixed; truncated
-  paths marked as truncated)
-- event flags (created/exited/truncated/dropped context)
+## 7. Existing Windows features and future interaction
 
-User-mode enrichment, never kernel PEB parsing, supplies user/SID/session,
-signature, publisher, and hashes where required. If an image path cannot be
-resolved safely, record `unknown` rather than guessing.
+- The service already enables kernel process ETW; use it as the baseline and
+  measure coverage/loss/latency before proposing another telemetry source.
+- Windows 11 **Administrator Protection** (off by default, enabled in newer
+  security baselines) may emit LUA events 15031 (approved) and 15032
+  (denied/failed). These events may reduce or remove the need for kernel
+  `consent.exe` correlation where the feature is enabled; verify on a Windows 11
+  VM and update the parser matrix before relying on them.
+- AppLocker and WDAC decide what may run; Sudolet decides what may elevate or
+  be brokered. Do not build a second execution-control engine.
 
-## 6. Testing and acceptance
+## 8. Testing and acceptance
 
 Phase 0 acceptance:
 
-- [ ] Rust + WDK build is reproducible on a Windows build host/VMs.
-- [ ] Driver loads, serves `IOCTL_SUDOLET_QUERY_ABI`, and unloads cleanly in a
+- [ ] Gate in ADR 0001 approved and owner approval recorded.
+- [ ] Rust + WDK build is reproducible on a Windows build host/VM with pinned
+      toolchain.
+- [ ] Lab-only driver loads, answers `QUERY_ABI`, and unloads cleanly in a
       test-signed offline VM.
-- [ ] Toolchain, WDK, and missing-binding decisions are documented.
+- [ ] Driver Verifier baseline and toolchain/binding gaps are documented.
 
-Phase 1 acceptance:
+Phase 1 acceptance (only after Phase 0 + gate approval):
 
 - [ ] Driver is default-off and read-only; no process creation is blocked.
-- [ ] Process create/exit records arrive in the service with correct ordering,
-      bounded size, and overflow accounting.
-- [ ] A standard user cannot open the device or issue IOCTLs.
+- [ ] Process create/exit records arrive with correct ordering, bounded size,
+      and overflow accounting; existing ETW baseline was compared.
+- [ ] A standard user cannot open the device or issue IOCTLs; administrators
+      have no direct device access.
 - [ ] Malformed/short/oversized IOCTL buffers are rejected without crash or
-      memory exposure.
-- [ ] Service stop/restart and driver unload during traffic are clean.
-- [ ] Driver Verifier (memory, IRQL, handle, low-resources where applicable)
-      passes repeated load/unload and traffic runs without a bugcheck.
-- [ ] Unit/property tests cover protocol validation and ring arithmetic; a
-      fuzz harness covers malformed telemetry/IOCTL parsing.
-- [ ] Audit/event output is written through the existing protected service
-      storage and avoids secret leakage.
+      memory exposure; fuzz/property tests cover protocol and ring arithmetic.
+- [ ] Service stop/restart and driver unload during traffic are clean; teardown
+      order is tested under load.
+- [ ] Driver Verifier memory/IRQL/handle/low-resource checks pass repeated
+      load/unload and traffic runs without bugcheck.
+- [ ] Audit/event output is written through protected service storage and avoids
+      secret leakage.
 
 Before any production release:
 
-- [ ] EV code-signing certificate and Microsoft Hardware Developer Program
-      registration are available.
-- [ ] Driver package is signed through Microsoft attestation or WHQL/HLK as
-      appropriate; test signing is never shipped.
-- [ ] Windows 10 22H2 / Windows 11 23H2+ / supported Server builds are covered
-      by the test matrix.
-- [ ] Source remains GPLv3-compatible and published with corresponding source;
-      no tenant credentials or private artifacts are committed.
+- [ ] Owner has named the Partner Center holder, HLK lab, budget, and human
+      signing owner. No signing keys or certificates are given to agents.
+- [ ] Plan for **HLK/WHCP production signing**, not attestation; Microsoft
+      treats attestation as testing-only for retail drivers. Confirm current
+      Microsoft policy at signing time.
+- [ ] GPLv3/WDK linking and redistributable review completed.
+- [ ] Supported Windows 10/11/Server matrix passes; signed package has a
+      documented rollback/uninstall path; test signing is never shipped.
 
-## 7. Open decisions (resolve before Phase 0 implementation)
+## 9. Open decisions (resolve before Phase 0 implementation)
 
-- Confirm the first concrete kernel feature is process telemetry, not file or
-  registry filtering or enforcement.
-- Confirm whether `windows-drivers-rs` supports the required callbacks well
-  enough; otherwise decide on a minimal reviewed C shim or postpone.
-- Confirm minimum supported Windows versions and target architectures (x64
-  first; ARM64 only if explicitly in scope).
+- Is there a named kernel feature with a reproduced user-mode failure? Default
+  answer remains no until evidence proves otherwise.
+- If yes, is `windows-drivers-rs` sufficiently maintained and does it cover the
+  required callbacks? Otherwise choose a reviewed minimal C KMDF shim or
+  postpone; production Rust needs a second gate.
+- Confirm supported OS editions/architectures and Administrator Protection /
+  15031/15032 behavior in the lab.
 - Confirm fail-open behavior on service loss for any future enforcement phase.
-- Confirm budget and ownership for EV certificate, Partner Center registration,
-  and attestation/WHQL validation.
+- Confirm signing owner, EV certificate budget, Partner Center holder, and
+  HLK/WHCP plan before committing to production work.
 
-## 8. Agent handoff checklist
+## 10. Agent handoff checklist
 
-1. Read `SECURITY.md`, `docs/ARCHITECTURE.md`, `docs/UAC-AUDIT-MODE.md`,
-   `docs/ROADMAP.md`, and this specification.
+1. Read `AGENTS.md`, `SECURITY.md`, `docs/ARCHITECTURE.md`,
+   `docs/UAC-AUDIT-MODE.md`, `docs/ROADMAP.md`, `docs/adr/0001-kernel-driver-gate.md`,
+   and `docs/WORKSTREAMS.md`.
 2. Preserve existing user-mode behavior, ACLs, named-pipe checks, and UAC
    audit guarantees; the driver must not weaken them.
 3. Do not add driver code until Phase 0 is separately approved and scoped.
