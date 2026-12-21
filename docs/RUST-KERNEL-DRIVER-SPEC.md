@@ -97,7 +97,7 @@ Trust assumptions:
 
 - Prove a minimal Rust `no_std` KMDF/WDF driver builds with the pinned WDK and
   Rust toolchain and loads/unloads in an isolated test-signed Windows 11 VM.
-- Confirm `windows-driver-rs` (or the selected WDK bindings) covers every
+- Confirm `windows-drivers-rs` (or the selected WDK bindings) covers every
   required callback and WDF API. Record missing bindings before choosing a
   fallback.
 - A small isolated C ABI shim is acceptable only for an API the Rust bindings
@@ -258,7 +258,7 @@ Before any production release:
 
 - Confirm the first concrete kernel feature is process telemetry, not file or
   registry filtering or enforcement.
-- Confirm whether `windows-driver-rs` supports the required callbacks well
+- Confirm whether `windows-drivers-rs` supports the required callbacks well
   enough; otherwise decide on a minimal reviewed C shim or postpone.
 - Confirm minimum supported Windows versions and target architectures (x64
   first; ARM64 only if explicitly in scope).
