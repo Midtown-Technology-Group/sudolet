@@ -194,3 +194,7 @@ ModelManifest.xml
 # Ignore the Installers folder at the root
 /Installers/
 artifacts/
+
+# Local Sonar scanner and coverage output
+.sonar-scanner/
+TestResults/

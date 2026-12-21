@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest an enhancement for Sudolet
+title: "Feature: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - UAC audit
+        - UAC enforcement/elevation
+        - Shell launcher
+        - Policy/configuration
+        - Packaging/deployment
+        - Documentation
+        - Other
+    validations:
+      required: true

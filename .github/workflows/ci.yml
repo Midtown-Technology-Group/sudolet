@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -18,13 +20,28 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
+      - name: Restore locked dependencies
+        run: dotnet restore Sudolet.sln --locked-mode --nologo
       - name: Build
-        run: dotnet build Sudolet.sln -c Release -warnaserror
-      - name: Test
-        run: dotnet test Sudolet.sln -c Release --no-build --logger "console;verbosity=normal"
+        run: dotnet build Sudolet.sln -c Release --no-restore -warnaserror
+      - name: Test with coverage
+        run: |
+          dotnet test Sudolet.sln -c Release --no-build --nologo --logger "console;verbosity=normal" \
+            --collect:"XPlat Code Coverage" --results-directory "$PWD/TestResults" \
+            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+      - name: Upload Linux coverage
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-linux
+          path: TestResults/**/coverage.opencover.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Publish Windows payload
         if: always()
         run: |
@@ -43,9 +60,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
       - name: Runner identity probe
         shell: pwsh
         run: |
@@ -53,12 +72,14 @@ jobs:
           query session
           Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' | Select-Object EnableLUA, ConsentPromptBehaviorAdmin, PromptOnSecureDesktop
           exit 0
+      - name: Restore locked dependencies
+        run: dotnet restore Sudolet.sln --locked-mode --nologo
       - name: Build
-        run: dotnet build Sudolet.sln -c Release -warnaserror
+        run: dotnet build Sudolet.sln -c Release --no-restore -warnaserror
       - name: Test
         run: |
           $env:SUDOLET_RUN_WINDOWS_INTEGRATION = '1'
-          dotnet test Sudolet.sln -c Release --no-build --logger "console;verbosity=normal"
+          dotnet test Sudolet.sln -c Release --no-build --nologo --logger "console;verbosity=normal"
       - name: Test shell verb registration script
         shell: pwsh
         run: |
@@ -114,17 +135,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           sc.exe start Sudolet
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Start-Sleep -Seconds 2
-          sc.exe query Sudolet
+          $running = $false
+          for ($attempt = 0; $attempt -lt 30; $attempt++) {
+            $query = & sc.exe query Sudolet
+            $query | Out-Host
+            if ($query -match 'STATE\s*:\s*4\s+RUNNING') { $running = $true; break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $running) { throw 'Sudolet service did not reach RUNNING state.' }
       - name: Verify UAC audit ETW session
         shell: pwsh
         run: |
-          $sessions = & logman.exe query -ets
-          $sessions | Out-Host
-          if (-not ($sessions | Select-String -SimpleMatch 'Sudolet UAC Audit')) {
+          $found = $false
+          $lastOutput = $null
+          for ($attempt = 0; $attempt -lt 15; $attempt++) {
+            $lastOutput = & logman.exe query -ets 2>&1
+            $lastOutput | Out-Host
+            if (($LASTEXITCODE -eq 0) -and ($lastOutput | Select-String -SimpleMatch 'Sudolet UAC Audit')) {
+              $found = $true
+              break
+            }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $found) {
             Write-Host '--- Sudolet application events ---'
             Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Sudolet' } -MaxEvents 30 -ErrorAction SilentlyContinue | Format-List TimeCreated, Id, Message
-            throw 'Sudolet UAC Audit ETW session was not found.'
+            throw "Sudolet UAC Audit ETW session was not found. Last logman output: $lastOutput"
           }
       - name: Service end-to-end test
         env:
