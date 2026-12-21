@@ -57,8 +57,35 @@
 - Security review: code signing, secure-desktop behavior, named-pipe ACLs, tamper resistance,
   privilege boundaries, offline/domain behavior, EDR compatibility.
 
+## Future: AppLocker integration (not started)
+
+AppLocker is a static execution allow/deny layer, not an elevation broker or approval API.
+Keep Sudolet's UAC elevation rules separate from AppLocker launch-control rules; do not
+auto-export UAC rules because an AppLocker deny blocks the app even without elevation.
+
+1. **Read-only telemetry first (recommended starting point).** Consume AppLocker
+   `EXE and DLL`, `MSI and Script`, and `Packaged app` events (allowed/blocked/audit-only,
+   e.g. 8002-8007 and 8020-8025) through a bounded worker modelled on `UacAuditMonitor`.
+   Correlate by target path, SHA-256, user/SID, and timestamp with UAC audit records.
+   No policy writes, driver, or signing work.
+2. **Explicit launch-control policy exporter.** Add a separate AppLocker-eligible policy
+   model; map path/hash rules first and publisher rules after WinVerifyTrust extraction.
+   Start with EXE/MSI/Script collections, skip `Prompt` and DLL/Packaged app rules, and
+   use the AppLocker PowerShell module or local policy path from the LocalSystem service
+   after backing up the existing policy. Verify event 8000/8001 apply results, `AppIDSvc`,
+   SKU support (event 8008), and local-vs-domain GPO precedence before enforcing.
+3. **Approved-exception workflow (later).** Capture a blocked event, let the user request
+   an exception, and after admin approval add and later remove a temporary user/group-scoped
+   allow rule. This is not instant like elevation approval; only pursue after policy
+   application latency, merge/rollback, and GPO precedence are tested.
+
+If domain GPO or Intune already owns AppLocker, Sudolet should only consume telemetry or
+produce policy XML for review; it must not overwrite managed policy.
+
 ## Windows test matrix
 - Windows 10 22H2, Windows 11 23H2/24H2+; Server 2016/2019/2022 if server use is in scope.
 - Domain-joined online/offline, standard user, allowed/denied group, already-admin user,
   cancellation/denial/timeout, service stop/restart, upgrade/uninstall, UAC level variations.
+- AppLocker SKU/GPO behavior, audit-only vs enforce apply results, policy backup/rollback,
+  and blocked-event correlation on supported Windows editions.
 - Unit tests for IPC framing, policy matching, expiry/renewal, and IPC rejection cases.
