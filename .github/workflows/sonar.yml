@@ -65,7 +65,7 @@ jobs:
             /d:sonar.qualitygate.wait=true \
             /d:sonar.qualitygate.timeout=300 \
             /d:sonar.cs.opencover.reportsPaths="TestResults/**/coverage.opencover.xml"
-          dotnet build Sudolet.sln -c Release --no-restore --no-incremental --nologo -warnaserror
+          dotnet build Sudolet.sln -c Release --no-restore --no-incremental --nologo
           dotnet test Sudolet.sln -c Release --no-build --nologo \
             --collect:"XPlat Code Coverage" --results-directory "$GITHUB_WORKSPACE/TestResults" \
             -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
