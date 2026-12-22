@@ -154,7 +154,7 @@ namespace Sudolet.Targeting.Tests
             }
 
             string path = Path.Combine(Path.GetTempPath(), "sudolet-target-" + Guid.NewGuid().ToString("N") + ".exe");
-            File.WriteAllBytes(path, Encoding.UTF8.GetBytes("sudolet-unsigned-fixture"));
+            File.Copy(typeof(TargetIdentityInspector).Assembly.Location, path);
             try
             {
                 bool ok = TargetIdentityInspector.TryInspectFile(path, out TargetIdentityResult? result, out string error);
