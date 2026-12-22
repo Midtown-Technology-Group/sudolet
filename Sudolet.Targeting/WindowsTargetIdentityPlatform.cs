@@ -161,6 +161,7 @@ namespace Sudolet.Targeting
 
                 if (fileInfoPtr != IntPtr.Zero)
                 {
+                    Marshal.DestroyStructure<WinTrustFileInfo>(fileInfoPtr);
                     Marshal.FreeHGlobal(fileInfoPtr);
                 }
             }
