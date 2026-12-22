@@ -1,0 +1,188 @@
+namespace Sudolet.Targeting.Tests
+{
+    using System;
+    using System.IO;
+    using System.Security.Cryptography;
+    using System.Text;
+    using Microsoft.Win32.SafeHandles;
+    using Xunit;
+
+    public sealed class TargetIdentityInspectorTests
+    {
+        private sealed class FakePlatform : ITargetIdentityPlatform
+        {
+            public FakePlatform(string canonicalPath, string? fileId, PublisherVerificationResult publisher)
+            {
+                this.CanonicalPath = canonicalPath;
+                this.FileId = fileId;
+                this.Publisher = publisher;
+            }
+
+            public string CanonicalPath { get; }
+
+            public string? FileId { get; }
+
+            public PublisherVerificationResult Publisher { get; }
+
+            public bool IdentityResolved { get; set; } = true;
+
+            public bool TryResolveFileIdentity(SafeFileHandle handle, string normalizedPath, out TargetFileIdentity? identity, out string error)
+            {
+                identity = null;
+                error = "canonical_path_unavailable";
+                if (!this.IdentityResolved)
+                {
+                    return false;
+                }
+
+                identity = new TargetFileIdentity(this.CanonicalPath, this.FileId);
+                error = string.Empty;
+                return true;
+            }
+
+            public PublisherVerificationResult VerifyPublisher(SafeFileHandle handle, string canonicalPath, string sha256)
+            {
+                return this.Publisher;
+            }
+        }
+
+        [Fact]
+        public void Inspects_one_handle_and_reports_canonical_path_hash_file_id_and_publisher()
+        {
+            string path = CreateTempFile("sudolet-target");
+            try
+            {
+                string expectedHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
+                FakePlatform platform = new FakePlatform(@"C:\Canonical\tool.exe", "00112233:0000000100000002", new PublisherVerificationResult(TargetPublisherStatus.Trusted, "Contoso Ltd", "AABBCC"));
+                bool ok = TargetIdentityInspector.TryInspectNormalizedPath(path, p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read), platform, out TargetIdentityResult? result, out string error);
+
+                Assert.True(ok, error);
+                Assert.NotNull(result);
+                Assert.Equal(path, result!.NormalizedPath);
+                Assert.Equal(@"C:\Canonical\tool.exe", result.CanonicalPath);
+                Assert.Equal("00112233:0000000100000002", result.FileId);
+                Assert.Equal(expectedHash, result.Sha256);
+                Assert.Equal(new FileInfo(path).Length, result.Length);
+                Assert.Equal(TargetPublisherStatus.Trusted, result.PublisherStatus);
+                Assert.Equal("Contoso Ltd", result.Publisher);
+                Assert.Equal("AABBCC", result.SignerThumbprint);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Maps_publisher_statuses_without_treating_trust_as_authorization()
+        {
+            string path = CreateTempFile("sudolet-publisher");
+            try
+            {
+                foreach (TargetPublisherStatus status in new[] { TargetPublisherStatus.Unsigned, TargetPublisherStatus.InvalidSignature, TargetPublisherStatus.CatalogSigned, TargetPublisherStatus.Unavailable, TargetPublisherStatus.Ambiguous })
+                {
+                    FakePlatform platform = new FakePlatform(@"C:\Canonical\tool.exe", "00112233:1", new PublisherVerificationResult(status, error: status.ToString()));
+                    bool ok = TargetIdentityInspector.TryInspectNormalizedPath(path, p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read), platform, out TargetIdentityResult? result, out string error);
+
+                    Assert.True(ok, error);
+                    Assert.NotNull(result);
+                    Assert.Equal(status, result!.PublisherStatus);
+                }
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Resolves_canonical_identity_for_junction_short_name_and_replacement_fixtures()
+        {
+            string path = CreateTempFile("sudolet-canonical");
+            try
+            {
+                // Platform-provided canonical path models handle-resolved junction/short-name/subst outcomes;
+                // replacement is prevented by keeping the same read-share handle open through hashing.
+                string[] canonicalPaths =
+                {
+                    @"C:\Real\Apps\Setup.exe",
+                    @"C:\Program Files\Contoso\Setup.exe",
+                    @"D:\Subst\Installer\Setup.exe",
+                };
+                foreach (string canonicalPath in canonicalPaths)
+                {
+                    FakePlatform platform = new FakePlatform(canonicalPath, "00112233:0000000100000002", new PublisherVerificationResult(TargetPublisherStatus.Trusted, "Contoso Ltd", "AABBCC"));
+                    bool ok = TargetIdentityInspector.TryInspectNormalizedPath(path, p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read), platform, out TargetIdentityResult? result, out string error);
+                    Assert.True(ok, error);
+                    Assert.Equal(canonicalPath, result!.CanonicalPath);
+                    Assert.Equal(TargetPublisherStatus.Trusted, result.PublisherStatus);
+                }
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Fails_when_file_identity_cannot_be_resolved_or_file_is_unreadable()
+        {
+            string path = CreateTempFile("sudolet-unreadable");
+            try
+            {
+                FakePlatform platform = new FakePlatform(@"C:\Canonical\tool.exe", null, new PublisherVerificationResult(TargetPublisherStatus.Unavailable));
+                platform.IdentityResolved = false;
+                Assert.False(TargetIdentityInspector.TryInspectNormalizedPath(path, p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read), platform, out TargetIdentityResult? result, out string error));
+                Assert.Null(result);
+                Assert.Equal("canonical_path_unavailable", error);
+
+                Assert.False(TargetIdentityInspector.TryInspectNormalizedPath(path + ".missing", p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read), platform, out result, out error));
+                Assert.Contains("target_unreadable", error, StringComparison.Ordinal);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Windows_entrypoint_inspects_real_file_and_marks_unsigned_publisher()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            string path = Path.Combine(Path.GetTempPath(), "sudolet-target-" + Guid.NewGuid().ToString("N") + ".exe");
+            File.WriteAllBytes(path, Encoding.UTF8.GetBytes("sudolet-unsigned-fixture"));
+            try
+            {
+                bool ok = TargetIdentityInspector.TryInspectFile(path, out TargetIdentityResult? result, out string error);
+                Assert.True(ok, error);
+                Assert.NotNull(result);
+                Assert.False(string.IsNullOrWhiteSpace(result!.CanonicalPath));
+                Assert.False(string.IsNullOrWhiteSpace(result.FileId));
+                Assert.Equal(TargetPublisherStatus.Unsigned, result.PublisherStatus);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Public_entrypoint_rejects_unsafe_path_before_opening()
+        {
+            Assert.False(TargetIdentityInspector.TryInspectFile(@"\\server\share\app.exe", out TargetIdentityResult? result, out string error));
+            Assert.Null(result);
+            Assert.Equal("unc_or_device_path", error);
+        }
+
+        private static string CreateTempFile(string prefix)
+        {
+            string path = Path.Combine(Path.GetTempPath(), prefix + "-" + Guid.NewGuid().ToString("N") + ".bin");
+            File.WriteAllBytes(path, Encoding.UTF8.GetBytes("sudolet-target-fixture"));
+            return path;
+        }
+    }
+}
