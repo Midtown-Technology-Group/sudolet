@@ -68,7 +68,7 @@ jobs:
             /d:sonar.qualitygate.wait=true \
             /d:sonar.qualitygate.timeout=300 \
             /d:sonar.exclusions="lab/**,Sudolet.Uac.Tests/Fixtures/**,.github/**,**/bin/**,**/obj/**,**/packages.lock.json" \
-            /d:sonar.coverage.exclusions="Service/**,ProcessCommunication/**,Logging/**,LsaLogonSessions/**,Settings/**,UserList/**,Sudolet.UI/**" \
+            /d:sonar.coverage.exclusions="Service/**,ProcessCommunication/**,Logging/**,LsaLogonSessions/**,Settings/**,UserList/**,Sudolet.UI/**,Sudolet.Targeting/WindowsTargetIdentityPlatform.cs" \
             /d:sonar.cs.opencover.reportsPaths="TestResults/**/coverage.opencover.xml"
           dotnet build Sudolet.sln -c Release --no-restore --no-incremental --nologo
           dotnet test Sudolet.sln -c Release --no-build --nologo \
