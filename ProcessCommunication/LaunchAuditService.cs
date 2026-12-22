@@ -170,9 +170,12 @@ namespace Sudolet
             catch (Exception exception)
             {
                 Interlocked.Increment(ref this.auditFileWriteFailures);
+                string site = exception.TargetSite == null
+                    ? string.Empty
+                    : (exception.TargetSite.DeclaringType?.Name ?? string.Empty) + "." + exception.TargetSite.Name;
                 Volatile.Write(
                     ref this.lastAuditFileError,
-                    exception.GetType().Name + ":" + exception.HResult.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    exception.GetType().Name + ":" + exception.HResult.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + site);
                 this.LogFailureRateLimited("Launch audit file write failed: " + exception.GetType().Name);
                 return false;
             }
