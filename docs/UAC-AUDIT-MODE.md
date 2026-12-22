@@ -33,9 +33,15 @@ values, or starts an elevated process.
   `not_found`, `too_large`, `unsupported_path`, etc.). It evaluates the rule set
   and records an audit event with `hashStatus` and the would-be decision.
 - Attribution is best-effort and explicitly named `consoleUserName` /
-  `consoleUserSid` (`attribution: console_session`): active console session via
-  WTS/logon-session APIs, not necessarily the requester on RDP/fast-user-switch.
-  `sourceVerified` is true only for Appinfo-PID-verified events.
+  `consoleUserSid`: active console session via WTS/logon-session APIs, not
+  necessarily the requester on RDP/fast-user-switch. When no console user/SID is
+  resolved, `attribution` is `unknown`. `sourceVerified` is true only for
+  Appinfo-PID-verified events.
+- The 15028 request signal does not contain the prompt outcome: records carry
+  `outcome: "unknown"` until an independent outcome source is validated. An
+  unparsed payload records `targetPath` / `wouldDecision` as `unknown` with a
+  null `commandLineLength`; a command line synthesized by the parser is not
+  recorded as observed (empty command line, null length/HMAC).
 - Audit events are written to:
   - Windows Application Event Log, event ID `201` (`UacAuditObserved`), with a
     sanitized summary: target path, SHA-256, hash status, command-line length and
@@ -48,6 +54,26 @@ values, or starts an elevated process.
     one `.1` backup), including the capped raw command line for local
     investigation. If storage verification fails the JSONL write is skipped
     (the redacted Event Log record still happens).
+
+### Telemetry health and loss accounting
+
+Process logging and UAC audit share bounded correlation/health primitives in
+`Sudolet.Uac/Telemetry/` (`ProcessCorrelationBuffer`, `TelemetryHealth*`).
+`Service/Telemetry/ProcessWatchMonitor.cs` owns the kernel ETW session while
+`Service/Uac/UacAuditMonitor.cs` owns the LUA audit session. Health snapshots
+contain source name, state (`notstarted`, `running`, `stopped`, `failed`),
+`etwEventsLost` and named counters (`droppedEvents`, `unverifiedEvents`,
+`parseFailures`, `callbackFailures`, `processingFailures`,
+`eventLogWriteFailures`, `auditFileWriteFailures`, `discardedOnStop`, and
+correlation queue counters). An unread ETW loss count is `unknown`; a session
+that ends without a final reading reports a lower bound (`>=N`) and marks the
+snapshot degraded. `state=failed` or any non-zero loss/failure degrades health.
+Snapshots are written to the Application Event Log as names and counts only
+(no raw paths/users/command lines): immediately on state change, at most every
+5 minutes while counts change, and on stop. Event IDs reuse `DebugMessage`,
+`UacAuditError` (202) for failed/error health, and `UacAuditInfo` (203) for
+normal health; these are operator health signals, not proof of per-event
+delivery.
 
 ## Rules
 

@@ -4,7 +4,9 @@
 
 - **`SudoletService.exe`** runs as `LocalSystem` under the `Sudolet` service
   name. It owns the local Administrators group membership changes, the encrypted
-  user list/expiry timer, session-change handling, and process logging.
+  user list/expiry timer, session-change handling, and process logging. Process
+  ETW/correlation and telemetry health live in `Service/Telemetry/` and
+  `Sudolet.Uac/Telemetry/`; telemetry health contains names and counts only.
 - **`SudoletUI.exe`** runs as the interactive standard user. It never performs
   privileged work itself. It talks to the service over a local named pipe.
 - **`Sudolet.UI.Core`** contains the view-model and adapter interfaces and has no
@@ -133,6 +135,9 @@ a service-created elevated token is the longer-term design (Milestone 4).
 - Authentication (`RequireAuthenticationForPrivileges`) is still enforced in the
   UI process; a direct pipe client can bypass the credential prompt. Reason
   policy is enforced by the service. A protocol-v2 credential proof is planned.
+- The extracted process-watch and UAC telemetry sessions have Linux unit tests
+  for their correlation/health logic; their Windows ETW/session wiring and
+  Application Event Log output still need the interactive Windows VM matrix.
 - `ValidateAllAddedUsers` and expiry code retain upstream remote-session logic;
   review handle lifetimes and REMOTE policy semantics when Windows testing
   continues.
