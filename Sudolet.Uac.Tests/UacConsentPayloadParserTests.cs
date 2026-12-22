@@ -40,6 +40,30 @@ namespace Sudolet.Uac.Tests
         }
 
         [Fact]
+        public void Parses_real_msi_metadata_layout_and_selects_source_package_path()
+        {
+            string cachedPath = @"C:\Windows\Installer\00000.msi";
+            string sourcePath = @"C:\Contoso\Packages\SetupApp.msi";
+            byte[] payload = BuildMsiMetadataPayload(
+                "Contoso Sample App1",
+                "0.0.0",
+                "1033",
+                "Contoso Ltd",
+                cachedPath,
+                sourcePath);
+
+            UacConsentRequest? request = UacConsentPayloadParser.Parse(payload);
+
+            Assert.NotNull(request);
+            Assert.Equal(sourcePath, request!.TargetPath);
+            Assert.Equal("\"" + sourcePath + "\"", request.CommandLine);
+            Assert.False(request.CommandLineObserved);
+
+            byte[] incomplete = BuildMsiMetadataPayload("Contoso Sample App1", sourcePath);
+            Assert.Null(UacConsentPayloadParser.Parse(incomplete));
+        }
+
+        [Fact]
         public void Synthesizes_command_line_when_missing_and_ignores_garbage()
         {
             string path = @"C:\Tools\tool.exe";
@@ -103,6 +127,19 @@ namespace Sudolet.Uac.Tests
             Assert.NotNull(request);
             Assert.Equal(path, request!.TargetPath);
             Assert.Equal("\"" + path + "\"", request.CommandLine);
+        }
+
+        private static byte[] BuildMsiMetadataPayload(params string[] strings)
+        {
+            using MemoryStream stream = new MemoryStream();
+            stream.Write(new byte[32], 0, 32);
+            foreach (string value in strings)
+            {
+                byte[] valueBytes = Encoding.Unicode.GetBytes(value + "\0");
+                stream.Write(valueBytes, 0, valueBytes.Length);
+            }
+
+            return stream.ToArray();
         }
 
         private static byte[] BuildPayload(string path, string commandLine, bool includeCommandLine = true, string? adjacentPath = null)

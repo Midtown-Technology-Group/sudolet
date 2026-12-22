@@ -22,10 +22,11 @@ namespace Sudolet.Uac
     }
 
     /// <summary>
-    /// Parses the raw UserData of Microsoft-Windows-LUA ETW event 15028. The payload has a
-    /// version-specific binary header followed by UTF-16LE strings: the target path twice
-    /// in a row and the quoted command line. No manifest template exists for this event, so
-    /// the parser scans bounded printable UTF-16LE runs instead of trusting binary offsets.
+    /// Parses the raw UserData of Microsoft-Windows-LUA ETW event 15028. Executable payloads
+    /// carry the target path twice in a row and the quoted command line; real MSI payloads
+    /// instead carry product metadata and cached/source package paths without a command line.
+    /// No manifest template exists for this event, so the parser scans bounded printable
+    /// UTF-16LE runs instead of trusting binary offsets.
     /// </summary>
     public static class UacConsentPayloadParser
     {
@@ -41,6 +42,7 @@ namespace Sudolet.Uac
             }
 
             UacConsentRequest? fallback = null;
+            UacConsentRequest? msiFallback = null;
             for (int alignment = 0; alignment < 2; alignment++)
             {
                 List<string> runs = ExtractStrings(raw, alignment);
@@ -69,9 +71,44 @@ namespace Sudolet.Uac
 
                     index++;
                 }
+
+                if (msiFallback == null)
+                {
+                    msiFallback = ParseMsiPackageLayout(runs);
+                }
             }
 
-            return fallback;
+            return fallback ?? msiFallback;
+        }
+
+        private static UacConsentRequest? ParseMsiPackageLayout(List<string> runs)
+        {
+            HashSet<string> msiPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string? lastMsiPath = null;
+            foreach (string run in runs)
+            {
+                string candidate = run.Trim();
+                if (!candidate.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!TryExtractTarget(candidate, out string path)
+                    || !path.EndsWith(".msi", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                msiPaths.Add(path);
+                lastMsiPath = path;
+            }
+
+            if (msiPaths.Count < 2 || lastMsiPath == null)
+            {
+                return null;
+            }
+
+            return new UacConsentRequest(lastMsiPath, "\"" + lastMsiPath + "\"", commandLineObserved: false);
         }
 
         private static List<string> ExtractStrings(byte[] raw, int alignment)

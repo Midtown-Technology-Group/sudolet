@@ -10,17 +10,21 @@ values, or starts an elevated process.
 
 - `SudoletService` starts an ETW real-time session `Sudolet UAC Audit` when
   `HKLM\SOFTWARE\Sudolet` / `Policies\Sudolet` value `UAC Audit Enabled` is not
-  zero. It is **opt-in (default disabled)** until a real Windows 11/Server 2025
-  `Microsoft-Windows-LUA` 15028 capture fixture is validated on an interactive
-  VM; enable with the DWORD value `1`.
+  zero. It remains **opt-in (default disabled)**; Windows 11 26H2 console
+  captures and sanitized fixtures are now validated for event 15028, while
+  Administrator Protection and RDP validation stay open. Enable with the DWORD
+  value `1`.
 - The session enables the `Microsoft-Windows-LUA` provider
   (`GUID 93c05d69-51a3-485e-877f-1806a8731346`) for event `15028` only, using
   raw `EventData()` because the provider manifest has no template for 15028.
   The parser scans bounded UTF-16LE strings for a target path that appears twice
   in a row in the same alignment plus a quoted command line starting with that
-  target (or containing it for `.msi`). It does not depend on binary offsets or
-  localised text; unparsed payloads produce a minimal `reason=unparsed_payload`
-  audit record instead of being dropped silently.
+  target. Real MSI payloads use product metadata plus two distinct `.msi` paths
+  and no command line; the parser selects the final/source package path and
+  synthesizes a quoted command line marked `commandLineObserved=false`. It does
+  not depend on binary offsets or localised text; unparsed payloads produce a
+  minimal `reason=unparsed_payload` audit record instead of being dropped
+  silently.
 - **Source verification happens before queueing.** ETW providers are not
   authenticated, so any process can register the LUA GUID and write fake 15028
   events. Events whose ETW header writer PID does not match the `Appinfo`
@@ -133,15 +137,17 @@ hash if readable within 5 s, would-be rule decision, audit record.
 
 Not observed or enforced in this MVP:
 
-- **The real 15028 payload layout has not been validated on an interactive
-  Win11/Server 2025 VM yet.** Parser unit tests use the documented/observed
-  layout (target twice + quoted command line) and scrambled alignment/junk-prefix
-  cases. Actual capture fixtures are still required before enabling by default.
+- **Real 15028 captures are console-only on Windows 11 26H2 (build
+  26300.9457).** Real executable layout (target twice + quoted command line) and
+  real MSI layout (metadata + cached/source package paths, no command line) are
+  covered by sanitized fixtures. Administrator Protection 15031/15032 and RDP
+  attribution remain unverified; do not add parser support from assumption.
 - Auto-elevating binaries, silent elevation when `ConsentPromptBehaviorAdmin=0`,
   elevated parents spawning children, services, scheduled tasks, WMI, PsExec and
   `msiserver`/`AlwaysInstallElevated`, or `EnableLUA=0`.
-- Denied/cancelled prompts when no 15028 event is emitted (no kernel consent.exe
-  correlation yet; planned).
+- Prompt outcome correlation: real allow, deny, and cancel captures all emit
+  15028 as a request signal without an outcome. Missing/lost events remain
+  `unknown`; there is no kernel `consent.exe` correlation yet.
 - UNC targets and paths over 512 characters are parsed as unparsed/unsupported
   rather than hashed; files over 512 MB or slow/oplocked files time out or skip
   hashing with `hashStatus`; hashes are taken after the request and can differ
