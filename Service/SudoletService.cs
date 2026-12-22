@@ -20,18 +20,15 @@
 
 namespace Sudolet
 {
-    using Microsoft.Diagnostics.Tracing.Parsers;
-    using Microsoft.Diagnostics.Tracing.Parsers.Kernel;
-    using Microsoft.Diagnostics.Tracing.Session;
     using System;
     using System.ComponentModel;
-    using System.Linq;
     using System.Collections.Generic;
     using System.Security.Principal;
     using System.ServiceProcess;
     using System.Threading.Tasks;
     using System.Security.Cryptography;
     using System.Threading;
+    using Sudolet.Uac.Telemetry;
 
     /// <summary>
     /// This class is the Windows Service, which does privileged work
@@ -49,15 +46,14 @@ namespace Sudolet
         /// </summary>
         private AdminGroupPipeServer namedPipeServer = null;
 
-        private TraceEventSession processWatchSession = null;
+        private readonly ProcessWatchMonitor processWatch = new ProcessWatchMonitor();
+
+        private readonly TelemetryHealthReporter processWatchReporter = new TelemetryHealthReporter(TimeSpan.FromMinutes(5));
+
+        private readonly TelemetryHealthReporter uacAuditReporter = new TelemetryHealthReporter(TimeSpan.FromMinutes(5));
 
         private UacAuditMonitor uacAuditMonitor = null;
 
-        private readonly static List<ProcessInformation> processList = new List<ProcessInformation>();
-
-        private readonly static Queue<ElevatedProcessInformation> elevatedProcessList = new Queue<ElevatedProcessInformation>();
-
-        private static readonly object processListLock = new object();
         private readonly object pipeServerLock = new object();
         private CancellationTokenSource pipeStartCancellation;
         private volatile bool stopping;
@@ -86,115 +82,6 @@ namespace Sudolet
                 AutoReset = false   // Restart in finally after each tick to avoid overlap.
             };
             this.removalTimer.Elapsed += RemovalTimerElapsed;
-        }
-
-        private void Dynamic_All(Microsoft.Diagnostics.Tracing.TraceEvent obj)
-        {
-            // TODO: Is this name the same on non-English Windows?
-            if ((obj.Opcode == Microsoft.Diagnostics.Tracing.TraceEventOpcode.Start) && (string.Compare(obj.TaskName, "ProcessStart", true) == 0))
-            {
-                int processIsElevated = 0;
-                int processElevationType = 0;
-                int processId = int.MinValue;
-                int sessionId = int.MinValue;
-                DateTime createTime = DateTime.MinValue;
-                int index = int.MinValue;
-
-                // TODO: Are these strings the same on non-English Windows?
-                index = obj.PayloadIndex("ProcessTokenIsElevated");
-                if (index >= 0)
-                {
-                    processIsElevated = (int)obj.PayloadValue(index);
-                }
-
-                if (processIsElevated == 1)
-                {
-                    // TODO: Are these strings the same on non-English Windows?
-                    index = obj.PayloadIndex("ProcessID");
-                    if (index >= 0)
-                    {
-                        processId = (int)obj.PayloadValue(index);
-                    }
-
-                    ElevatedProcessInformation elevatedProcess = new ElevatedProcessInformation
-                    {
-                        ProcessID = processId
-                    };
-
-                    // TODO: Are these strings the same on non-English Windows?
-                    index = obj.PayloadIndex("ProcessTokenElevationType");
-                    if (index >= 0)
-                    {
-                        processElevationType = (int)obj.PayloadValue(index);
-                        elevatedProcess.ElevationType = (TokenElevationType)processElevationType;
-                    }
-
-                    // TODO: Are these strings the same on non-English Windows?
-                    index = obj.PayloadIndex("SessionID");
-                    if (index >= 0)
-                    {
-                        sessionId = (int)obj.PayloadValue(index);
-                        elevatedProcess.SessionID = sessionId;
-                    }
-
-                    // TODO: Are these strings the same on non-English Windows?
-                    index = obj.PayloadIndex("CreateTime");
-                    if (index >= 0)
-                    {
-                        createTime = (DateTime)obj.PayloadValue(index);
-                        elevatedProcess.CreateTime = createTime;
-                    }
-
-                    // Determine whether the process should be logged. It should be logged if
-                    // 1. The process logging setting is set to always, or
-                    // 2. The process logging is set to "Only When Admin" and the user is in the admins group.
-                    bool processShouldBeLogged = (Settings.LogElevatedProcesses == ElevatedProcessLogging.Always);
-                    if (Settings.LogElevatedProcesses == ElevatedProcessLogging.OnlyWhenAdmin)
-                    {
-                        processShouldBeLogged = new AdminGroupManipulator().UserSessionIsInList(elevatedProcess.SessionID);
-                    }
-
-                    if (processShouldBeLogged)
-                    {
-                        lock (processListLock)
-                        {
-                            if (elevatedProcessList.Count < 1024)
-                            {
-                                elevatedProcessList.Enqueue(elevatedProcess);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        private void Kernel_ProcessStart(ProcessTraceData processInfo)
-        {
-            if (processInfo.Opcode == Microsoft.Diagnostics.Tracing.TraceEventOpcode.Start)
-            {
-                ProcessInformation startedProcess = new ProcessInformation()
-                {
-                    CommandLine = processInfo.CommandLine,
-                    ImageFileName = processInfo.ImageFileName,
-                    ProcessID = processInfo.ProcessID,
-                    SessionID = processInfo.SessionID,
-                    CreateTime = processInfo.TimeStamp,
-                };
-
-                SecurityIdentifier sid = LsaLogonSessions.LogonSessions.GetSidForSessionId(startedProcess.SessionID);
-                if (sid != null)
-                {
-                    startedProcess.UserSIDString = sid.Value;
-                }
-
-                lock (processListLock)
-                {
-                    if (processList.Count < 16384)
-                    {
-                        processList.Add(startedProcess);
-                    }
-                }
-            }
         }
 
         /// <summary>
@@ -309,8 +196,8 @@ namespace Sudolet
 
                 if (Settings.LogElevatedProcesses != ElevatedProcessLogging.Never)
                 {
-                    if (this.processWatchSession == null) { StartTracing(); }
-                    if (this.processWatchSession != null) { LogProcesses(); }
+                    if (!this.processWatch.IsActive) { this.processWatch.Start(); }
+                    if (this.processWatch.IsActive) { this.processWatch.LogProcesses(); }
                 }
             }
             catch (Exception exception)
@@ -322,6 +209,8 @@ namespace Sudolet
             }
             finally
             {
+                this.ReportTelemetryHealth();
+
                 if (!this.stopping)
                 {
                     try
@@ -336,40 +225,41 @@ namespace Sudolet
         }
 
 
-        private void LogProcesses()
+        private void ReportTelemetryHealth()
         {
-            lock (processListLock)
+            try
             {
-                processList.RemoveAll(pi => DateTime.Now.Subtract(pi.CreateTime).TotalMinutes > 2);
-
-                bool itemDequeued = false;
-                do
+                TelemetryHealthSnapshot health = this.processWatch.GetHealth();
+                if (this.processWatchReporter.ShouldReport(health, DateTime.UtcNow))
                 {
-                    itemDequeued = false;
-                    if (elevatedProcessList.Count > 0)
-                    {
-                        ElevatedProcessInformation nextProcess = elevatedProcessList.Peek();
-                        if (DateTime.Now.Subtract(nextProcess.CreateTime).TotalSeconds >= 60)
-                        {
-                            // TODO: Process has been in the queue longer than 60 seconds. Log that it could not be matched, and move on.
-                            elevatedProcessList.Dequeue();
-                            itemDequeued = true;
-                        }
-                        else
-                        {
-                            nextProcess = elevatedProcessList.Dequeue();
-                            itemDequeued = true;
+                    TelemetryHealthLog.Write(health, EventID.DebugMessage, EventID.DebugMessage);
+                }
 
-                            processList.FindAll(p => (p.ProcessID == nextProcess.ProcessID) && (p.SessionID == nextProcess.SessionID)).ForEach(action =>
-                            {
-                                LoggingProvider.Log.ElevatedProcessDetected(nextProcess.ElevationType, action);
-                            });
-                        }
+                UacAuditMonitor uacMonitor = this.uacAuditMonitor;
+                if (uacMonitor != null)
+                {
+                    health = uacMonitor.GetHealth();
+                    if (this.uacAuditReporter.ShouldReport(health, DateTime.UtcNow))
+                    {
+                        TelemetryHealthLog.Write(health, EventID.UacAuditInfo, EventID.UacAuditError);
                     }
-                } while ((itemDequeued) && (elevatedProcessList.Count > 0));
+                }
+            }
+            catch (Exception exception)
+            {
+                // Runs ahead of the expiry timer restart, so nothing may escape from here.
+                try
+                {
+                    ApplicationLog.WriteEvent(
+                        string.Format("Unable to report telemetry health: {0}", exception.GetType().Name),
+                        EventID.DebugMessage,
+                        System.Diagnostics.EventLogEntryType.Warning);
+                }
+                catch (Exception)
+                {
+                }
             }
         }
-
 
         /// <summary>
         /// Starts the local named-pipe server used by the interactive UI.
@@ -513,9 +403,9 @@ namespace Sudolet
 
             this.removalTimer.Start();
 
-            if ((Settings.LogElevatedProcesses != ElevatedProcessLogging.Never) && (this.processWatchSession == null))
+            if ((Settings.LogElevatedProcesses != ElevatedProcessLogging.Never) && !this.processWatch.IsActive)
             {
-                StartTracing();
+                this.processWatch.Start();
             }
 
             this.StartPipeServerWithRetry();
@@ -543,48 +433,6 @@ namespace Sudolet
                     }
                 }
             }
-        }
-
-        private void StartTracing()
-        {
-            Task.Factory.StartNew(
-                () =>
-                {
-                    if (this.processWatchSession == null)
-                    {
-                        processWatchSession = new TraceEventSession("Sudolet Process Watch")
-                        {
-                            StopOnDispose = true
-                        };
-
-                        try
-                        {
-                            // Turn on the process events (includes starts and stops).  
-                            processWatchSession.EnableKernelProvider(KernelTraceEventParser.Keywords.Process);
-
-                            // Enable the Microsoft-Windows-Kernel-Process provider.
-                            processWatchSession.EnableProvider(Guid.Parse("22fb2cd6-0e7b-422b-a0c7-2fad1fd0e716"));
-
-                            // Ask the DynamicTraceEventParser to raise an event for all events that it knows about.
-                            processWatchSession.Source.Dynamic.All += Dynamic_All;
-
-                            // Raise an event for every process start event that the kernel knows about.
-                            processWatchSession.Source.Kernel.ProcessStart += Kernel_ProcessStart;
-
-                            // Listen for events.
-                            processWatchSession.Source.Process();
-                        }
-                        catch (Exception exxx)
-                        {
-                            ApplicationLog.WriteEvent(exxx.Message, EventID.DebugMessage, System.Diagnostics.EventLogEntryType.Error);
-                        }
-                        finally
-                        {
-                            processWatchSession = null;
-                        }
-                    }
-                },
-                TaskCreationOptions.LongRunning);
         }
 
         /// <summary>
@@ -628,27 +476,18 @@ namespace Sudolet
                 {
                 }
 
+                TelemetryHealthLog.Write(this.uacAuditMonitor.GetHealth(), EventID.UacAuditInfo, EventID.UacAuditError);
                 this.uacAuditMonitor = null;
             }
         }
 
         private void StopProcessWatch()
         {
-            TraceEventSession session = this.processWatchSession;
-            this.processWatchSession = null;
-            if (session != null)
+            bool wasStarted = this.processWatch.GetHealth().State != TelemetryState.NotStarted;
+            this.processWatch.Stop();
+            if (wasStarted)
             {
-                try
-                {
-                    session.Dispose();
-                }
-                catch (Exception exception)
-                {
-                    ApplicationLog.WriteEvent(
-                        string.Format("{0} exception while stopping process watcher. Message: {1}", exception.GetType().Name, exception.Message),
-                        EventID.DebugMessage,
-                        System.Diagnostics.EventLogEntryType.Error);
-                }
+                TelemetryHealthLog.Write(this.processWatch.GetHealth(), EventID.DebugMessage, EventID.DebugMessage);
             }
         }
 
