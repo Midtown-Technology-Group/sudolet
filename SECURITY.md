@@ -18,8 +18,9 @@ source.
 ## Security model
 
 - The UI runs as the invoking standard user and has no elevated code paths.
-- The service runs as `LocalSystem`; it exposes only four admin-group methods over
-  the local named pipe `Sudolet.AdminGroup`.
+- The service runs as `LocalSystem`; it exposes admin-group methods and an
+  audit-only target-inspection method over the local named pipe
+  `Sudolet.AdminGroup`.
 - The pipe is restricted to interactive local logons (remote-interactive
   `S-1-5-14` tokens are rejected). The remote UI/TCP feature from Make Me Admin
   has been removed.
@@ -48,8 +49,9 @@ source.
   block or replace native UAC. UAC brokering/elevation is not implemented.
 - The `--run` launcher validates local targets, rejects unsafe batch arguments
   and environment-derived `cmd`/`msiexec` paths, shows the full resolved command,
-  and launches through `ShellExecuteEx("runas")` owned by the main window. Service-
-  side target hashing/audit, publisher checks, and policy enforcement are still
-  pending; mapped drives/short names/junctions are not canonicalized yet.
+  and launches through `ShellExecuteEx("runas")` owned by the main window. The
+  service performs bounded audit-only target inspection (canonical path, SHA-256,
+  publisher/thumbprint) under captured caller impersonation and logs policy
+  decisions with `enforced=false`; policy enforcement is still pending.
 - The service event log and syslog forwarding may include usernames and request
   reasons; treat log access as sensitive.

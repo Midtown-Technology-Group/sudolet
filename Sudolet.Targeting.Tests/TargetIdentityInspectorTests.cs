@@ -4,6 +4,7 @@ namespace Sudolet.Targeting.Tests
     using System.IO;
     using System.Security.Cryptography;
     using System.Text;
+    using System.Threading;
     using Microsoft.Win32.SafeHandles;
     using Xunit;
 
@@ -217,6 +218,33 @@ namespace Sudolet.Targeting.Tests
                 ok = TargetIdentityInspector.TryInspectNormalizedPath(path, p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read), undefinedPlatform, out result, out error);
                 Assert.True(ok, error);
                 Assert.Equal(TargetPublisherStatus.Unavailable, result!.PublisherStatus);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Cancellation_stops_hashing_and_reports_timeout()
+        {
+            string path = CreateTempFile("sudolet-cancelled");
+            try
+            {
+                FakePlatform platform = new FakePlatform(@"C:\Canonical\tool.exe", "00112233:1", new PublisherVerificationResult(TargetPublisherStatus.Trusted));
+                using CancellationTokenSource cancellation = new CancellationTokenSource();
+                cancellation.Cancel();
+                bool ok = TargetIdentityInspector.TryInspectNormalizedPath(
+                    path,
+                    p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read),
+                    platform,
+                    out TargetIdentityResult? result,
+                    out string error,
+                    cancellation.Token);
+
+                Assert.False(ok);
+                Assert.Null(result);
+                Assert.Equal("target_timeout", error);
             }
             finally
             {

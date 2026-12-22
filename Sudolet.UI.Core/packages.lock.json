@@ -15,7 +15,10 @@
         "type": "Project"
       },
       "sudolet.targeting": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Sudolet.Policy": "[3.0.0, )"
+        }
       },
       "sudolet.uac": {
         "type": "Project"

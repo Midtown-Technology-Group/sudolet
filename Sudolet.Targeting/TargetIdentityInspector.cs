@@ -3,11 +3,17 @@ namespace Sudolet.Targeting
     using System;
     using System.IO;
     using System.Security.Cryptography;
+    using System.Threading;
     using Microsoft.Win32.SafeHandles;
 
     public static class TargetIdentityInspector
     {
         public static bool TryInspectFile(string? path, out TargetIdentityResult? result, out string error)
+        {
+            return TryInspectFile(path, CancellationToken.None, out result, out error);
+        }
+
+        public static bool TryInspectFile(string? path, CancellationToken cancellationToken, out TargetIdentityResult? result, out string error)
         {
             result = null;
             if (!TargetPathValidator.TryNormalize(path, out string normalizedPath, out error))
@@ -15,7 +21,7 @@ namespace Sudolet.Targeting
                 return false;
             }
 
-            return TryInspectNormalizedPath(normalizedPath, pathToOpen => File.OpenHandle(pathToOpen, FileMode.Open, FileAccess.Read, FileShare.Read), TargetIdentityPlatform.Default, out result, out error);
+            return TryInspectNormalizedPath(normalizedPath, pathToOpen => File.OpenHandle(pathToOpen, FileMode.Open, FileAccess.Read, FileShare.Read), TargetIdentityPlatform.Default, out result, out error, cancellationToken);
         }
 
         internal static bool TryInspectNormalizedPath(
@@ -23,7 +29,8 @@ namespace Sudolet.Targeting
             Func<string, SafeFileHandle> openHandle,
             ITargetIdentityPlatform platform,
             out TargetIdentityResult? result,
-            out string error)
+            out string error,
+            CancellationToken cancellationToken = default)
         {
             result = null;
             error = string.Empty;
@@ -67,7 +74,12 @@ namespace Sudolet.Targeting
                 string sha256;
                 try
                 {
-                    sha256 = ComputeSha256(handle);
+                    sha256 = ComputeSha256(handle, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    error = "target_timeout";
+                    return false;
                 }
                 catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is NotSupportedException)
                 {
@@ -75,6 +87,7 @@ namespace Sudolet.Targeting
                     return false;
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 PublisherVerificationResult publisher = platform.VerifyPublisher(handle, identity.CanonicalPath, sha256)
                     ?? new PublisherVerificationResult(TargetPublisherStatus.Unavailable, error: "publisher_inspection_unavailable");
                 if (!Enum.IsDefined(typeof(TargetPublisherStatus), publisher.Status) || publisher.Status == TargetPublisherStatus.Unknown)
@@ -90,6 +103,11 @@ namespace Sudolet.Targeting
                     sha256,
                     publisher);
                 return true;
+            }
+            catch (OperationCanceledException)
+            {
+                error = "target_timeout";
+                return false;
             }
             catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is NotSupportedException || exception is ArgumentException)
             {
@@ -112,11 +130,17 @@ namespace Sudolet.Targeting
 
         internal static string ComputeSha256(SafeFileHandle handle)
         {
+            return ComputeSha256(handle, CancellationToken.None);
+        }
+
+        internal static string ComputeSha256(SafeFileHandle handle, CancellationToken cancellationToken)
+        {
             using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             byte[] buffer = new byte[64 * 1024];
             long offset = 0;
             while (true)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 int read = RandomAccess.Read(handle, buffer, offset);
                 if (read == 0)
                 {

@@ -354,6 +354,72 @@ namespace Sudolet.UI.Core.Tests
             Assert.True(vm.ShouldAutoStart);
         }
 
+        [Fact]
+        public async Task Pending_launch_audits_target_before_requesting_administrator_rights()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false };
+            FakeLauncher launcher = new FakeLauncher();
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", new[] { "/quiet", "secret-argument" });
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(new[] { @"C:\Tools\setup.exe" }, client.AuditTargets);
+            Assert.Equal(new[] { "audit", "add" }, client.Calls);
+            Assert.Equal(1, launcher.Calls);
+        }
+
+        [Fact]
+        public async Task Plain_elevation_does_not_audit_launch_target()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false };
+            ElevationViewModel vm = Create(client, new FakeSettings());
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Empty(client.AuditTargets);
+            Assert.Equal(new[] { "add" }, client.Calls);
+        }
+
+        [Fact]
+        public async Task Already_admin_launch_still_audits_target()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false, AddStatus = ElevationStatus.AlreadyAdmin };
+            FakeLauncher launcher = new FakeLauncher();
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(new[] { @"C:\Tools\setup.exe" }, client.AuditTargets);
+            Assert.Equal(new[] { "audit", "add" }, client.Calls);
+            Assert.Equal(1, launcher.Calls);
+        }
+
+        [Fact]
+        public async Task Audit_service_failure_does_not_grant_or_launch()
+        {
+            FakeClient client = new FakeClient
+            {
+                Authorized = true,
+                InList = false,
+                ThrowOnAudit = new IOException("pipe unavailable"),
+            };
+            FakeLauncher launcher = new FakeLauncher();
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Empty(client.Calls);
+            Assert.Equal(0, launcher.Calls);
+            Assert.Equal(UiStrings.ServiceUnavailable, vm.ErrorMessage);
+        }
+
         private static ElevationViewModel Create(
             FakeClient client,
             FakeSettings settings,
@@ -373,6 +439,12 @@ namespace Sudolet.UI.Core.Tests
             public bool AddCalled { get; private set; }
 
             public Exception? ThrowOnAdd { get; set; }
+
+            public Exception? ThrowOnAudit { get; set; }
+
+            public List<string> AuditTargets { get; } = new List<string>();
+
+            public List<string> Calls { get; } = new List<string>();
 
             public RemovalReason? LastRemovalReason { get; private set; }
 
@@ -400,6 +472,7 @@ namespace Sudolet.UI.Core.Tests
                 }
 
                 this.AddCalled = true;
+                this.Calls.Add("add");
                 this.LastAddReason = reason;
                 if (this.AddStatus == ElevationStatus.Granted)
                 {
@@ -407,6 +480,18 @@ namespace Sudolet.UI.Core.Tests
                 }
 
                 return Task.FromResult(this.AddStatus);
+            }
+
+            public Task AuditLaunchTargetAsync(string targetPath, CancellationToken cancellationToken = default)
+            {
+                if (this.ThrowOnAudit != null)
+                {
+                    throw this.ThrowOnAudit;
+                }
+
+                this.AuditTargets.Add(targetPath);
+                this.Calls.Add("audit");
+                return Task.CompletedTask;
             }
 
             public Task<bool> RemoveUserFromAdministratorsGroupAsync(RemovalReason reason, CancellationToken cancellationToken = default)

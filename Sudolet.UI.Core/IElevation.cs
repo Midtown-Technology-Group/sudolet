@@ -14,6 +14,8 @@ namespace Sudolet.UI.Core
         Task<ElevationStatus> AddUserToAdministratorsGroupAsync(string reason, CancellationToken cancellationToken = default);
 
         Task<bool> RemoveUserFromAdministratorsGroupAsync(RemovalReason reason, CancellationToken cancellationToken = default);
+
+        Task AuditLaunchTargetAsync(string targetPath, CancellationToken cancellationToken = default);
     }
 
     public interface IElevationSettings

@@ -159,6 +159,8 @@
           "Logging": "[3.0.0, )",
           "LsaLogonSessions": "[3.0.0, )",
           "Settings": "[3.0.0, )",
+          "Sudolet.Policy": "[3.0.0, )",
+          "Sudolet.Targeting": "[3.0.0, )",
           "System.DirectoryServices.AccountManagement": "[10.0.0, )",
           "UserList": "[3.0.0, )"
         }
@@ -168,6 +170,15 @@
         "dependencies": {
           "Enumerations": "[3.0.0, )",
           "LsaLogonSessions": "[3.0.0, )"
+        }
+      },
+      "sudolet.policy": {
+        "type": "Project"
+      },
+      "sudolet.targeting": {
+        "type": "Project",
+        "dependencies": {
+          "Sudolet.Policy": "[3.0.0, )"
         }
       },
       "userlist": {

@@ -97,6 +97,11 @@ namespace Sudolet
         UacAuditInfo = 203,
 
         /// <summary>
+        /// Shell-launcher audit-only target inspection record.
+        /// </summary>
+        LaunchAuditObserved = 204,
+
+        /// <summary>
         /// Event ID for debug messages.
         /// </summary>
         DebugMessage = 9000

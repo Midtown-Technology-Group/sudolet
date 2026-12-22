@@ -159,6 +159,11 @@ namespace Sudolet.UI.Core
                 }
 
                 this.SetStatus(UiStrings.Granting, string.Empty);
+                if (this.pendingLaunch != null)
+                {
+                    await this.client.AuditLaunchTargetAsync(this.pendingLaunch.TargetPath, cancellationToken);
+                }
+
                 ElevationStatus status = await this.client.AddUserToAdministratorsGroupAsync(reason ?? string.Empty, cancellationToken);
                 if (status == ElevationStatus.ReasonRequired)
                 {

@@ -87,10 +87,15 @@ the user must click Launch. The UI passes the main window handle to
 
 `packaging/Register-SudoletShellVerbs.ps1` registers per-type "Run with Sudolet"
 verbs for `.exe`, `.msi`, `.bat`, and `.cmd` (and unregisters with `-Uninstall`)
-until the MSI owns this. The launcher currently runs in the unprivileged UI
-process. Service-side target hashing (`TargetInspector` exists but is not wired
-to the pipe yet), publisher checks, audit logging, and policy enforcement are
-pending.
+until the MSI owns this. The launcher runs in the unprivileged UI process.
+Before requesting the grant, the UI sends the target path to the service's
+`AuditLaunchTarget` pipe method. The service opens the target under the captured
+caller impersonation, resolves one handle's canonical path, SHA-256, and
+Authenticode publisher/thumbprint, reverts impersonation, then evaluates the
+existing `Sudolet.Policy` rules and writes an audit-only record (Event ID 204
+plus protected `launch-audit.jsonl`). Inspection is bounded (512 characters,
+512 MB, 5 s timeout) and missing/degraded evidence stays unknown. Rules remain
+`enforced=false`, and native Windows UAC is unchanged.
 
 Important limitation: adding the user to Administrators does not change the
 current logon token, so `runas` still raises a Windows UAC credential prompt.
@@ -143,9 +148,10 @@ a service-created elevated token is the longer-term design (Milestone 4).
   continues.
 - MSI packaging, service installation, Event Log source creation, code signing,
   and release automation are not yet rebuilt for Sudolet/.NET 10.
-- Shell launcher MVP is limited to `--run` parsing/validation and `runas`
-  launch in the UI. Shell-verb registration, service-side target hashing/audit,
-  publisher checks, and policy enforcement are not yet implemented.
+- Shell launcher MVP is limited to `--run` parsing/validation, `runas` launch,
+  shell-verb registration, and service-side audit-only target inspection/policy
+  logging. Policy enforcement is still not implemented (Milestone 4); publisher
+  inspection is audit metadata only and does not authorize a target.
 - UAC audit mode (`Service/Uac`, `Sudolet.Uac`, `Sudolet.Policy`) is opt-in
   (`UAC Audit Enabled=1`, default off pending real VM capture fixture), observes
   Appinfo-verified Microsoft-Windows-LUA ETW event 15028 read-only, and evaluates

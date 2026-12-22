@@ -22,6 +22,7 @@ namespace Sudolet
     using System.Threading;
     using System.Threading.Tasks;
     using Microsoft.Win32.SafeHandles;
+    using Sudolet.Targeting;
 
     internal sealed class PipeRequest
     {
@@ -32,6 +33,8 @@ namespace Sudolet
         public int? Reason { get; set; }
 
         public string ReasonText { get; set; }
+
+        public string TargetPath { get; set; }
     }
 
     internal sealed class PipeResponse
@@ -81,6 +84,7 @@ namespace Sudolet
         private readonly string pipeName;
         private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
         private readonly AdminGroupManipulator manipulator = new AdminGroupManipulator();
+        private readonly LaunchAuditService launchAuditService = new LaunchAuditService();
         private readonly ConcurrentDictionary<int, Task> handlers = new ConcurrentDictionary<int, Task>();
         private Task acceptLoop;
         private int nextHandlerId;
@@ -369,7 +373,10 @@ namespace Sudolet
                     {
                         string line = await ReadBoundedLineAsync(pipe, MaxRequestBytes, timeout.Token).ConfigureAwait(false);
                         PipeRequest request = JsonSerializer.Deserialize(line, PipeJsonContext.Default.PipeRequest);
-                        if (request == null || request.V != 1 || string.IsNullOrWhiteSpace(request.Method))
+                        if (request == null
+                            || request.V != 1
+                            || string.IsNullOrWhiteSpace(request.Method)
+                            || (string.Equals(request.Method, "AuditLaunchTarget", StringComparison.Ordinal) && string.IsNullOrWhiteSpace(request.TargetPath)))
                         {
                             response.ErrorCode = "invalid_request";
                         }
@@ -381,7 +388,7 @@ namespace Sudolet
                             }
                             else
                             {
-                                UserIdentitySnapshot snapshot = CaptureClientIdentity(pipe);
+                                UserIdentitySnapshot snapshot = CaptureClientIdentity(pipe, request, out LaunchTargetInspection launchInspection);
                                 if (snapshot == null)
                                 {
                                     response.ErrorCode = "untrusted_client";
@@ -396,7 +403,7 @@ namespace Sudolet
                                 }
                                 else
                                 {
-                                    this.Dispatch(request, snapshot, response);
+                                    this.Dispatch(request, snapshot, launchInspection, response);
                                     response.Ok = true;
                                 }
                             }
@@ -443,8 +450,9 @@ namespace Sudolet
             }
         }
 
-        private static UserIdentitySnapshot CaptureClientIdentity(NamedPipeServerStream pipe)
+        private static UserIdentitySnapshot CaptureClientIdentity(NamedPipeServerStream pipe, PipeRequest request, out LaunchTargetInspection launchInspection)
         {
+            launchInspection = null;
             bool impersonating = false;
             try
             {
@@ -456,7 +464,25 @@ namespace Sudolet
                 impersonating = true;
                 using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
                 {
-                    return UserIdentitySnapshot.Capture(identity);
+                    UserIdentitySnapshot snapshot = UserIdentitySnapshot.Capture(identity);
+                    if (snapshot != null
+                        && snapshot.IsInteractive
+                        && !snapshot.IsRemoteInteractive
+                        && !snapshot.IsRestricted
+                        && string.Equals(request.Method, "AuditLaunchTarget", StringComparison.Ordinal))
+                    {
+                        // File access must be checked against the captured caller token, never SYSTEM.
+                        try
+                        {
+                            launchInspection = LaunchTargetInspector.InspectFile(request.TargetPath);
+                        }
+                        catch (Exception)
+                        {
+                            launchInspection = LaunchTargetInspection.Failure(null, "inspection_failed");
+                        }
+                    }
+
+                    return snapshot;
                 }
             }
             catch (Exception)
@@ -472,7 +498,7 @@ namespace Sudolet
             }
         }
 
-        private void Dispatch(PipeRequest request, UserIdentitySnapshot identity, PipeResponse response)
+        private void Dispatch(PipeRequest request, UserIdentitySnapshot identity, LaunchTargetInspection launchInspection, PipeResponse response)
         {
             switch (request.Method)
             {
@@ -493,6 +519,10 @@ namespace Sudolet
                     break;
                 case "UserIsAuthorizedLocally":
                     response.Result = this.manipulator.UserIsAuthorizedLocally(identity);
+                    break;
+                case "AuditLaunchTarget":
+                    this.launchAuditService.Audit(launchInspection ?? LaunchTargetInspection.Failure(null, "inspection_unavailable"));
+                    response.Result = true;
                     break;
                 default:
                     throw new SudoletPipeException("unknown_method");
@@ -545,6 +575,16 @@ namespace Sudolet
             return this.Call("UserIsAuthorizedLocally", null).Result;
         }
 
+        public bool AuditLaunchTarget(string targetPath)
+        {
+            if (string.IsNullOrWhiteSpace(targetPath))
+            {
+                throw new ArgumentException("A target path is required.", nameof(targetPath));
+            }
+
+            return this.Call("AuditLaunchTarget", null, null, targetPath).Result;
+        }
+
         public void Dispose()
         {
         }
@@ -585,7 +625,7 @@ namespace Sudolet
             }
         }
 
-        private PipeResponse Call(string method, int? argument, string reasonText = null)
+        private PipeResponse Call(string method, int? argument, string reasonText = null, string targetPath = null)
         {
             using (NamedPipeClientStream pipe = new NamedPipeClientStream(
                 ".",
@@ -606,6 +646,7 @@ namespace Sudolet
                         Method = method,
                         Reason = argument,
                         ReasonText = reasonText,
+                        TargetPath = targetPath,
                     };
                     byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request, PipeJsonContext.Default.PipeRequest) + "\n");
                     pipe.WriteAsync(payload.AsMemory(0, payload.Length), timeout.Token).AsTask().GetAwaiter().GetResult();
