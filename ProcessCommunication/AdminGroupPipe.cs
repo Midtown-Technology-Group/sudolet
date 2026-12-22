@@ -528,9 +528,18 @@ namespace Sudolet
                 inspection = LaunchTargetInspection.Failure(null, validationError);
             }
 
+            EnsureServiceIdentity();
             LaunchAuditResult result = this.launchAuditService.Audit(inspection);
             response.Result = result.Accepted;
             response.Ok = true;
+        }
+
+        private static void EnsureServiceIdentity()
+        {
+            if (!RevertToSelf())
+            {
+                Environment.FailFast("Sudolet failed to revert client impersonation.");
+            }
         }
 
         private static UserIdentitySnapshot CaptureClientIdentity(NamedPipeServerStream pipe)
