@@ -27,6 +27,8 @@ namespace Sudolet.Uac
 
         public string TargetPath { get; set; } = string.Empty;
 
+        public string CanonicalPath { get; set; } = UnknownValue;
+
         public string CommandLine { get; set; } = string.Empty;
 
         /// <summary>Null when no command line was observed.</summary>
@@ -37,6 +39,8 @@ namespace Sudolet.Uac
         public string? Sha256 { get; set; }
 
         public string HashStatus { get; set; } = "unavailable";
+
+        public string PublisherStatus { get; set; } = UnknownValue;
 
         public string? Publisher { get; set; }
 
@@ -110,10 +114,12 @@ namespace Sudolet.Uac
                 "etwVersion=" + record.EtwEventVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "sourceVerified=" + (record.SourceVerified ? "true" : "false"),
                 "target=\"" + Sanitize(record.TargetPath, 512) + "\"",
+                "canonical=\"" + Sanitize(record.CanonicalPath ?? UacAuditRecord.UnknownValue, 512) + "\"",
                 "sha256=" + (record.Sha256 ?? "unavailable"),
                 "commandLineLength=" + (record.CommandLineLength?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? UacAuditRecord.UnknownValue),
                 "commandLineHmac=" + (record.CommandLineHmac ?? "unavailable"),
                 "hashStatus=" + Sanitize(record.HashStatus, 32),
+                "publisherStatus=" + Sanitize(record.PublisherStatus ?? UacAuditRecord.UnknownValue, 32),
                 "publisher=\"" + Sanitize(record.Publisher ?? UacAuditRecord.UnknownValue, 256) + "\"",
                 "attribution=" + Sanitize(record.Attribution, 32),
                 "consoleUser=\"" + Sanitize(record.ConsoleUserName ?? UacAuditRecord.UnknownValue, 256) + "\"",

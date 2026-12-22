@@ -162,8 +162,9 @@ namespace Sudolet.Uac.Tests
 
             foreach (string expected in new[]
             {
-                "enforced=false", "commandLineLength=unknown", "publisher=\"unknown\"", "attribution=unknown",
-                "consoleUser=\"unknown\"", "session=unknown", "wouldDecision=unknown", "outcome=unknown",
+                "enforced=false", "commandLineLength=unknown", "canonical=\"unknown\"", "publisherStatus=unknown",
+                "publisher=\"unknown\"", "attribution=unknown", "consoleUser=\"unknown\"", "session=unknown",
+                "wouldDecision=unknown", "outcome=unknown",
             })
             {
                 Assert.Contains(expected, summary, StringComparison.Ordinal);

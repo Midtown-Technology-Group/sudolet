@@ -90,7 +90,11 @@
         }
       },
       "sudolet.uac": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "Sudolet.Policy": "[3.0.0, )",
+          "Sudolet.Targeting": "[3.0.0, )"
+        }
       },
       "sudolet.ui.core": {
         "type": "Project",

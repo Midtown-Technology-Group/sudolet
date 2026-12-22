@@ -6,4 +6,8 @@
     <RootNamespace>Sudolet.Uac</RootNamespace>
     <AssemblyName>Sudolet.Uac</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Sudolet.Policy\Sudolet.Policy.csproj" />
+    <ProjectReference Include="..\Sudolet.Targeting\Sudolet.Targeting.csproj" />
+  </ItemGroup>
 </Project>

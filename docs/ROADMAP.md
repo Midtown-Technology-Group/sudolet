@@ -49,14 +49,17 @@ driver work is gated by [ADR 0001](adr/0001-kernel-driver-gate.md).
 
 ## Milestone 3: UAC audit mode (MVP in progress)
 - Done: SYSTEM ETW watcher for `Microsoft-Windows-LUA` event 15028 with bounded
-  channel/worker, payload parser, SHA-256 inspection, JSON audit rules (path/hash;
-  publisher fields pending), Application Event Log 201 (redacted command line),
-  protected `uac-audit.jsonl`, ETW session CI check, and Sudolet-branded consent
-  preview (`--uac-preview` / rendered PNG artifact).
-- Default disabled/opt-in until real Win11/Server 2025 interactive capture
-  fixture is validated; Appinfo PID source verification, timeout-isolated
-  hashing, keyed HMAC, manifest CI check, and rendered preview artifacts done.
-- Deferred: WinVerifyTrust publisher/thumbprint extraction, kernel
+  channel/worker, payload parser, W3 single-handle canonical path/SHA-256 and
+  Authenticode publisher/thumbprint inspection, JSON audit rules (path/hash and
+  trusted publisher/thumbprint), Application Event Log 201 (redacted command
+  line), protected `uac-audit.jsonl`, ETW session CI check, and Sudolet-branded
+  consent preview (`--uac-preview` / rendered PNG artifact).
+- Default disabled/opt-in until the remaining VM matrix (Administrator
+  Protection, RDP, Server 2025) is validated; real Win11 15028 fixtures,
+  Appinfo PID source verification, timeout-isolated inspection, keyed HMAC,
+  manifest CI check, and rendered preview artifacts done.
+- Deferred: signer certificate metadata extraction still reopens the
+  handle-derived canonical path as SYSTEM (trust uses path+handle), kernel
   `consent.exe` correlation/outcome (elevated/cancelled) and requester-session
   attribution, kernel/Elevated-start fallback, audit activity viewer/pipe API,
   Administrator Protection 15031/15032 validation (Windows 11), and Windows
