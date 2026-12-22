@@ -46,14 +46,14 @@ Implemented:
   parses `.exe`, `.msi`, `.bat`, and `.cmd` targets, prompts for a reason, grants
   temporary admin rights, and launches through `ShellExecute`/`msiexec`/`cmd` with
   the `runas` verb. `packaging/Register-SudoletShellVerbs.ps1` registers
-  per-type "Run with Sudolet" shell verbs until the MSI owns this. Launcher
-  policy and service-side target audit remain.
+  per-type "Run with Sudolet" shell verbs until the MSI owns this. Service-side
+  target audit is implemented; launcher policy enforcement remains.
 - **UAC audit-mode MVP (opt-in):** the service observes Appinfo-verified
   `Microsoft-Windows-LUA` ETW event 15028 through a bounded worker, evaluates JSON
-  audit rules by path/SHA-256 (publisher fields ready, extraction pending), and
-  records `UacAuditObserved` (201) plus protected `uac-audit.jsonl` when
-  `UAC Audit Enabled=1` is set (default off until a real capture fixture is
-  validated). A modern dark endpoint-privilege-style consent preview is available
+  audit rules by canonical path/SHA-256 and trusted publisher/thumbprint via the
+  W3 single-handle inspector, and records `UacAuditObserved` (201) plus protected
+  `uac-audit.jsonl` when `UAC Audit Enabled=1` is set (default off until a real
+  capture fixture is validated). A modern dark endpoint-privilege-style consent preview is available
   via `SudoletUI.exe --uac-preview` and `--render-uac-preview`; snapshots from CI
   are in the `sudolet-uac-preview` workflow artifact. Audit mode does not replace,
   block, or manipulate native UAC; see [docs/UAC-AUDIT-MODE.md](docs/UAC-AUDIT-MODE.md).
@@ -62,10 +62,9 @@ Implemented:
 - Dependency-free syslog transport replacing `SyslogNet.Client`.
 
 Not implemented yet:
-- Shell-verb registration, service-side target audit/policy for the `--run`
-  launcher, and UAC brokering/elevation (audit mode only).
-- Windows service end-to-end tests, MSI packaging, code signing, release
-  automation, and localized UI strings.
+- MSI-owned shell-verb registration, policy enforcement for the `--run` launcher,
+  and UAC brokering/elevation (audit mode only).
+- MSI packaging, code signing, release automation, and localized UI strings.
 
 ## Build and test
 

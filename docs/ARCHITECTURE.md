@@ -195,12 +195,14 @@ a service-created elevated token is the longer-term design (Milestone 4).
   evidence remains separate and Linux runs skip them. Invalid-signature publisher
   fixtures remain unverified; catalog/signed behavior is checked against the
   Windows system binary fixture where available.
-- UAC audit mode (`Service/Uac`, `Sudolet.Uac`, `Sudolet.Policy`) is opt-in
+- UAC audit mode (`Service/Uac`, `Sudolet.Uac`, `Sudolet.Policy`, `Sudolet.Targeting`) is opt-in
   (`UAC Audit Enabled=1`, default off pending real VM capture fixture), observes
   Appinfo-verified Microsoft-Windows-LUA ETW event 15028 read-only, and evaluates
-  audit rules; see [UAC-AUDIT-MODE.md](UAC-AUDIT-MODE.md). Enforcement,
-  secure-desktop work, WinVerifyTrust publisher extraction, kernel consent.exe
-  correlation, and service-launched user UI are not implemented.
+  audit rules by canonical path, hash, and trusted publisher/thumbprint using
+  the W3 single-handle inspector; see [UAC-AUDIT-MODE.md](UAC-AUDIT-MODE.md).
+  Enforcement, secure-desktop work, path-independent signer certificate
+  extraction, kernel consent.exe correlation, and service-launched user UI are
+  not implemented.
 - Kernel driver work is gated by [ADR 0001](adr/0001-kernel-driver-gate.md) and
   tracked in [WORKSTREAMS.md](WORKSTREAMS.md); the service currently has no
   kernel driver. UAC audit remains user-mode ETW observation only.

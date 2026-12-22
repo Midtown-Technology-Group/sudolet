@@ -48,7 +48,14 @@ source.
   policy is enforced by the service). A service-validated credential proof is
   planned.
 - UAC audit mode is read-only ETW observation plus rules preview; it does not
-  block or replace native UAC. UAC brokering/elevation is not implemented.
+  block or replace native UAC. Target metadata uses the same single-handle W3
+  inspection as the launcher: canonical path and hash come from the retained
+  handle, WinVerifyTrust receives canonical path plus handle, and only trusted
+  metadata supplies publisher/thumbprint rules. Catalog-signed files report
+  `catalog_signed` without embedded publisher metadata, signer certificate
+  extraction still reopens the canonical path as SYSTEM, and target/canonical
+  paths plus publisher metadata are sensitive in local Event Log, syslog, and
+  protected `uac-audit.jsonl`. UAC brokering/elevation is not implemented.
 - The `--run` launcher validates local targets, rejects unsafe batch arguments
   and environment-derived `cmd`/`msiexec` paths, shows the full resolved command,
   and launches through `ShellExecuteEx("runas")` owned by the main window. The UI

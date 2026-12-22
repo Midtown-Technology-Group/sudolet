@@ -201,6 +201,8 @@ namespace Sudolet.Uac.Tests
             Assert.Contains("commandLineLength=", summary, StringComparison.Ordinal);
             Assert.Contains("commandLineHmac=", summary, StringComparison.Ordinal);
             Assert.Contains("hashStatus=", summary, StringComparison.Ordinal);
+            Assert.Contains("canonical=\"unknown\"", summary, StringComparison.Ordinal);
+            Assert.Contains("publisherStatus=unknown", summary, StringComparison.Ordinal);
             Assert.Contains("attribution=console_session", summary, StringComparison.Ordinal);
             Assert.Contains("wouldDecision=allow", summary, StringComparison.Ordinal);
             Assert.DoesNotContain("\n", summary, StringComparison.Ordinal);

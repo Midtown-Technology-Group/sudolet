@@ -4,7 +4,6 @@ namespace Sudolet
     using System;
     using System.Collections.Generic;
     using System.IO;
-    using System.Security.Cryptography;
     using System.Text;
     using System.Threading;
     using System.Threading.Channels;
@@ -27,13 +26,12 @@ namespace Sudolet
         public static readonly Guid LuaProviderGuid = new Guid("93c05d69-51a3-485e-877f-1806a8731346");
 
         private const int ChannelCapacity = 1024;
-        private const long MaximumHashableFileBytes = 512L * 1024 * 1024;
         private const long MaximumAuditFileBytes = 5L * 1024 * 1024;
-        private const int MaximumAbandonedHashes = 8;
 
         private readonly string sessionName;
         private readonly Channel<UacRawEvent> channel;
         private readonly CancellationTokenSource stopSource = new CancellationTokenSource();
+        private readonly UacTargetInspectionRunner inspectionRunner = new UacTargetInspectionRunner();
         private readonly object rulesLock = new object();
         private readonly object appInfoLock = new object();
         private UacRuleSet currentRules;
@@ -63,7 +61,6 @@ namespace Sudolet
         private int lastCallbackProcessId;
         private int started;
         private int disposed;
-        private static int abandonedHashes;
 
         public UacAuditMonitor(string sessionName = DefaultSessionName)
         {
@@ -243,99 +240,6 @@ namespace Sudolet
             catch (Exception)
             {
                 return null;
-            }
-        }
-
-        private static (string? Hash, string Status) HashTargetCore(string targetPath)
-        {
-            try
-            {
-                if (string.IsNullOrWhiteSpace(targetPath) || targetPath.Length > 512)
-                {
-                    return (null, "unsupported_path");
-                }
-
-                if (targetPath.StartsWith(@"\\", StringComparison.Ordinal) || targetPath.Length < 3 || !char.IsLetter(targetPath[0]) || targetPath[1] != ':' || targetPath[2] != '\\')
-                {
-                    return (null, "unsupported_path");
-                }
-
-                if (targetPath.IndexOf(':', 3) >= 0)
-                {
-                    return (null, "alternate_data_stream");
-                }
-
-                string? root = Path.GetPathRoot(targetPath);
-                if (string.IsNullOrEmpty(root) || new DriveInfo(root).DriveType != DriveType.Fixed)
-                {
-                    return (null, "not_fixed_drive");
-                }
-
-                FileInfo info = new FileInfo(targetPath);
-                if (!info.Exists)
-                {
-                    return (null, "not_found");
-                }
-
-                if (info.Length > MaximumHashableFileBytes)
-                {
-                    return (null, "too_large");
-                }
-
-                using (FileStream stream = new FileStream(
-                    targetPath,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete,
-                    81920,
-                    FileOptions.SequentialScan))
-                using (SHA256 sha256 = SHA256.Create())
-                {
-                    byte[] buffer = new byte[81920];
-                    int read;
-                    while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
-                    {
-                        sha256.TransformBlock(buffer, 0, read, null, 0);
-                    }
-
-                    sha256.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-                    return (Convert.ToHexString(sha256.Hash!).ToLowerInvariant(), "ok");
-                }
-            }
-            catch (Exception)
-            {
-                return (null, "error");
-            }
-        }
-
-        private static async Task<(string? Hash, string Status)> TryHashTargetAsync(string targetPath)
-        {
-            if (Volatile.Read(ref abandonedHashes) >= MaximumAbandonedHashes)
-            {
-                return (null, "busy");
-            }
-
-            Task<(string? Hash, string Status)> hashTask = Task.Run(() => HashTargetCore(targetPath));
-            Task timeoutTask = Task.Delay(TimeSpan.FromSeconds(5));
-            Task completed = await Task.WhenAny(hashTask, timeoutTask).ConfigureAwait(false);
-            if (completed != hashTask)
-            {
-                Interlocked.Increment(ref abandonedHashes);
-                _ = hashTask.ContinueWith(
-                    _ => Interlocked.Decrement(ref abandonedHashes),
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
-                return (null, "timeout");
-            }
-
-            try
-            {
-                return await hashTask.ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                return (null, "error");
             }
         }
 
@@ -578,20 +482,18 @@ namespace Sudolet
                 return;
             }
 
-            (string? sha256, string hashStatus) = await TryHashTargetAsync(request.TargetPath).ConfigureAwait(false);
+            UacTargetInspection inspection = await this.inspectionRunner.InspectAsync(request.TargetPath, cancellationToken).ConfigureAwait(false);
             if (cancellationToken.IsCancellationRequested)
             {
                 Interlocked.Increment(ref this.discardedOnStop);
                 return;
             }
 
-            UacRequestFacts facts = new UacRequestFacts
-            {
-                TargetPath = request.TargetPath,
-                CommandLine = request.CommandLine,
-                Sha256 = sha256 is null ? null : sha256,
-                ObservedAtUtc = rawEvent.TimestampUtc,
-            };
+            UacRequestFacts facts = UacTargetAudit.CreateRuleFacts(
+                request.TargetPath,
+                request.CommandLine,
+                inspection,
+                rawEvent.TimestampUtc);
 
             UacRuleSet rules = this.GetCurrentRules();
             UacRuleEvaluation evaluation = UacRuleEvaluator.Evaluate(rules, facts);
@@ -606,8 +508,6 @@ namespace Sudolet
                 CommandLine = request.CommandLineObserved ? request.CommandLine : string.Empty,
                 CommandLineLength = request.CommandLineObserved ? request.CommandLine.Length : (int?)null,
                 CommandLineHmac = request.CommandLineObserved ? ComputeCommandLineHmac(request.CommandLine) : null,
-                Sha256 = sha256 is null ? null : sha256,
-                HashStatus = hashStatus,
                 ConsoleUserName = attribution.UserName,
                 ConsoleUserSid = attribution.UserSid,
                 SessionId = attribution.SessionId,
@@ -618,6 +518,7 @@ namespace Sudolet
                 MatchedRuleName = evaluation.MatchedRuleName,
                 Reason = rulesOff ? "rules_mode_off" : (evaluation.MatchedRuleId == null ? "no_rule_matched" : "rule_matched"),
             };
+            UacTargetAudit.PopulateRecord(record, inspection);
 
             this.WriteAuditRecord(record);
         }
