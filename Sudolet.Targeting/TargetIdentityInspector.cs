@@ -10,6 +10,7 @@ namespace Sudolet.Targeting
     public static class TargetIdentityInspector
     {
         public const long MaximumHashedFileBytes = 512L * 1024 * 1024;
+        private const string TargetUnreadable = "target_unreadable";
 
         public static bool TryInspectFile(string? path, out TargetIdentityResult? result, out string error)
         {
@@ -31,7 +32,7 @@ namespace Sudolet.Targeting
             }
             catch (Exception exception) when (IsFileAccessException(exception))
             {
-                error = "target_unreadable";
+                error = TargetUnreadable;
                 return false;
             }
         }
@@ -81,7 +82,7 @@ namespace Sudolet.Targeting
             }
             catch (Exception exception) when (IsFileAccessException(exception))
             {
-                error = "target_unreadable";
+                error = TargetUnreadable;
                 return false;
             }
         }
@@ -97,7 +98,7 @@ namespace Sudolet.Targeting
             result = null;
             if (handle.IsInvalid)
             {
-                error = "target_unreadable";
+                error = TargetUnreadable;
                 return false;
             }
 
@@ -111,7 +112,7 @@ namespace Sudolet.Targeting
                 long length = GetHandleLength(handle);
                 if (length < 0)
                 {
-                    error = "target_unreadable";
+                    error = TargetUnreadable;
                     return false;
                 }
 
@@ -144,7 +145,7 @@ namespace Sudolet.Targeting
             }
             catch (Exception exception) when (IsFileAccessException(exception))
             {
-                error = "target_unreadable";
+                error = TargetUnreadable;
                 return false;
             }
         }
@@ -189,7 +190,7 @@ namespace Sudolet.Targeting
             }
             catch (Exception exception) when (IsFileAccessException(exception))
             {
-                error = "target_unreadable";
+                error = TargetUnreadable;
                 return false;
             }
         }
@@ -197,7 +198,7 @@ namespace Sudolet.Targeting
         private static PublisherVerificationResult NormalizePublisher(PublisherVerificationResult? publisher)
         {
             if (publisher == null
-                || !Enum.IsDefined(typeof(TargetPublisherStatus), publisher.Status)
+                || !Enum.IsDefined(publisher.Status)
                 || publisher.Status == TargetPublisherStatus.Unknown)
             {
                 return new PublisherVerificationResult(TargetPublisherStatus.Unavailable, error: "publisher_inspection_unavailable");

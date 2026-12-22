@@ -20,8 +20,8 @@ namespace Sudolet
         public const int MaximumConcurrentInspections = 4;
         private const uint DuplicateSameAccess = 0x00000002;
 
-        private readonly SemaphoreSlim concurrency = new SemaphoreSlim(MaximumConcurrentInspections, MaximumConcurrentInspections);
         private readonly CancellationToken shutdownToken;
+        private int activeInspections;
         private long abandonedInspections;
 
         public LaunchTargetInspectionRunner(CancellationToken shutdownToken)
@@ -31,72 +31,90 @@ namespace Sudolet
 
         public long AbandonedInspections => Interlocked.Read(ref this.abandonedInspections);
 
-        public int ActiveInspections => MaximumConcurrentInspections - this.concurrency.CurrentCount;
+        public int ActiveInspections => Volatile.Read(ref this.activeInspections);
 
         public async Task<LaunchTargetInspection> InspectAsync(NamedPipeServerStream pipe, string normalizedPath)
         {
-            if (!this.concurrency.Wait(0))
+            if (Interlocked.Increment(ref this.activeInspections) > MaximumConcurrentInspections)
             {
+                Interlocked.Decrement(ref this.activeInspections);
                 return LaunchTargetInspection.Failure(normalizedPath, "busy");
             }
 
-            if (this.shutdownToken.IsCancellationRequested)
-            {
-                this.concurrency.Release();
-                return LaunchTargetInspection.Failure(normalizedPath, "service_stopping");
-            }
-
-            if (!TryDuplicatePipe(pipe, out IntPtr duplicatedHandle))
-            {
-                this.concurrency.Release();
-                return LaunchTargetInspection.Failure(normalizedPath, "inspection_unavailable");
-            }
-
-            CancellationTokenSource timeoutSource = new CancellationTokenSource(LaunchTargetInspector.DefaultTimeout);
-            CancellationTokenSource linkedSource = CancellationTokenSource.CreateLinkedTokenSource(timeoutSource.Token, this.shutdownToken);
-            Task<LaunchTargetInspection> worker = Task.Run(() => this.RunWorker(duplicatedHandle, normalizedPath, linkedSource.Token));
-            _ = worker.ContinueWith(
-                _ =>
-                {
-                    linkedSource.Dispose();
-                    timeoutSource.Dispose();
-                },
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
-
+            bool handedOff = false;
+            SafePipeHandle pendingHandle = null;
             try
             {
-                return await worker.WaitAsync(LaunchTargetInspector.DefaultTimeout, this.shutdownToken).ConfigureAwait(false);
+                if (this.shutdownToken.IsCancellationRequested)
+                {
+                    return LaunchTargetInspection.Failure(normalizedPath, "service_stopping");
+                }
+
+                if (!TryDuplicatePipe(pipe.SafePipeHandle, out IntPtr duplicatedHandle))
+                {
+                    return LaunchTargetInspection.Failure(normalizedPath, "inspection_unavailable");
+                }
+
+                pendingHandle = new SafePipeHandle(duplicatedHandle, ownsHandle: true);
+                CancellationTokenSource timeoutSource = new CancellationTokenSource(LaunchTargetInspector.DefaultTimeout);
+                CancellationTokenSource linkedSource = CancellationTokenSource.CreateLinkedTokenSource(timeoutSource.Token, this.shutdownToken);
+                SafePipeHandle workerHandle = pendingHandle;
+                Task<LaunchTargetInspection> worker = Task.Run(
+                    () => this.RunWorker(workerHandle, normalizedPath, linkedSource.Token),
+                    CancellationToken.None);
+                handedOff = true;
+                pendingHandle = null;
+                _ = worker.ContinueWith(
+                    _ =>
+                    {
+                        linkedSource.Dispose();
+                        timeoutSource.Dispose();
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+
+                try
+                {
+                    return await worker.WaitAsync(LaunchTargetInspector.DefaultTimeout, this.shutdownToken).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    await timeoutSource.CancelAsync().ConfigureAwait(false);
+                    Interlocked.Increment(ref this.abandonedInspections);
+                    return LaunchTargetInspection.Failure(normalizedPath, "timeout");
+                }
+                catch (OperationCanceledException)
+                {
+                    await timeoutSource.CancelAsync().ConfigureAwait(false);
+                    return LaunchTargetInspection.Failure(
+                        normalizedPath,
+                        this.shutdownToken.IsCancellationRequested ? "service_stopping" : "timeout");
+                }
+                catch (Exception exception)
+                {
+                    await timeoutSource.CancelAsync().ConfigureAwait(false);
+                    System.Diagnostics.Debug.WriteLine("Launch target inspection worker failed: " + exception.GetType().Name);
+                    return LaunchTargetInspection.Failure(normalizedPath, "inspection_failed");
+                }
             }
-            catch (TimeoutException)
+            finally
             {
-                timeoutSource.Cancel();
-                Interlocked.Increment(ref this.abandonedInspections);
-                return LaunchTargetInspection.Failure(normalizedPath, "timeout");
-            }
-            catch (OperationCanceledException)
-            {
-                timeoutSource.Cancel();
-                return LaunchTargetInspection.Failure(
-                    normalizedPath,
-                    this.shutdownToken.IsCancellationRequested ? "service_stopping" : "timeout");
-            }
-            catch (Exception exception)
-            {
-                timeoutSource.Cancel();
-                System.Diagnostics.Debug.WriteLine("Launch target inspection worker failed: " + exception.GetType().Name);
-                return LaunchTargetInspection.Failure(normalizedPath, "inspection_failed");
+                pendingHandle?.Dispose();
+                if (!handedOff)
+                {
+                    Interlocked.Decrement(ref this.activeInspections);
+                }
             }
         }
 
-        private LaunchTargetInspection RunWorker(IntPtr duplicatedHandle, string normalizedPath, CancellationToken cancellationToken)
+        private LaunchTargetInspection RunWorker(SafePipeHandle pipeHandle, string normalizedPath, CancellationToken cancellationToken)
         {
-            using (SafePipeHandle pipeHandle = new SafePipeHandle(duplicatedHandle, ownsHandle: true))
+            using (pipeHandle)
             {
                 try
                 {
-                    return this.InspectUnderCallerToken(pipeHandle, normalizedPath, cancellationToken);
+                    return InspectUnderCallerToken(pipeHandle, normalizedPath, cancellationToken);
                 }
                 catch (Exception exception)
                 {
@@ -105,12 +123,12 @@ namespace Sudolet
                 }
                 finally
                 {
-                    this.concurrency.Release();
+                    Interlocked.Decrement(ref this.activeInspections);
                 }
             }
         }
 
-        private LaunchTargetInspection InspectUnderCallerToken(SafePipeHandle pipeHandle, string normalizedPath, CancellationToken cancellationToken)
+        private static LaunchTargetInspection InspectUnderCallerToken(SafePipeHandle pipeHandle, string normalizedPath, CancellationToken cancellationToken)
         {
             if (cancellationToken.IsCancellationRequested)
             {
@@ -120,7 +138,7 @@ namespace Sudolet
             bool impersonating = false;
             try
             {
-                if (!ImpersonateNamedPipeClient(pipeHandle.DangerousGetHandle()))
+                if (!ImpersonateNamedPipeClient(pipeHandle))
                 {
                     return LaunchTargetInspection.Failure(normalizedPath, "inspection_unavailable");
                 }
@@ -175,17 +193,17 @@ namespace Sudolet
             return null;
         }
 
-        private static bool TryDuplicatePipe(NamedPipeServerStream pipe, out IntPtr duplicatedHandle)
+        private static bool TryDuplicatePipe(SafePipeHandle sourceHandle, out IntPtr duplicatedHandle)
         {
             duplicatedHandle = IntPtr.Zero;
-            if (pipe == null || pipe.SafePipeHandle.IsInvalid)
+            if (sourceHandle == null || sourceHandle.IsInvalid || sourceHandle.IsClosed)
             {
                 return false;
             }
 
             return DuplicateHandle(
                 GetCurrentProcess(),
-                pipe.SafePipeHandle.DangerousGetHandle(),
+                sourceHandle,
                 GetCurrentProcess(),
                 out duplicatedHandle,
                 0,
@@ -194,7 +212,7 @@ namespace Sudolet
         }
 
         [DllImport("advapi32.dll", SetLastError = true)]
-        private static extern bool ImpersonateNamedPipeClient(IntPtr hNamedPipe);
+        private static extern bool ImpersonateNamedPipeClient(SafePipeHandle hNamedPipe);
 
         [DllImport("advapi32.dll", SetLastError = true)]
         private static extern bool RevertToSelf();
@@ -205,7 +223,7 @@ namespace Sudolet
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool DuplicateHandle(
             IntPtr hSourceProcessHandle,
-            IntPtr hSourceHandle,
+            SafePipeHandle hSourceHandle,
             IntPtr hTargetProcessHandle,
             out IntPtr lpTargetHandle,
             uint dwDesiredAccess,

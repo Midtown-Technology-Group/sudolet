@@ -172,13 +172,16 @@ a service-created elevated token is the longer-term design (Milestone 4).
   inspection is audit metadata only and does not authorize a target.
 - Launcher audit residual limitations: trust is verified on the retained handle,
   but signer certificate metadata extraction still reopens the handle-derived
-  canonical path as SYSTEM, so metadata is not strictly handle-only. File open
-  and WinVerifyTrust calls cannot be force-cancelled; the 5 s timeout bounds pipe
-  handling, and the four-worker cap bounds stuck calls. Windows integration tests
-  for authorization denial, caller-token access, concurrency/rate limiting, and
-  protected JSONL writes live in `Sudolet.IntegrationTests` and require the
-  Windows runner/VM matrix; Linux runs skip them. Invalid-signature and
-  catalog-signed publisher fixtures remain unverified.
+  canonical path as SYSTEM, so metadata is not strictly handle-only. Handle-based
+  WinVerifyTrust uses an empty path and does not perform catalog lookup, so
+  catalog-signed files may report `unsigned` until a reviewed handle/path catalog
+  path is added. File open and WinVerifyTrust calls cannot be force-cancelled; the
+  5 s timeout bounds pipe handling, and the four-worker cap bounds stuck calls.
+  Windows integration tests for authorization denial, caller-token access,
+  concurrency/rate limiting, and protected JSONL writes live in
+  `Sudolet.IntegrationTests` and require the Windows runner/VM matrix; Linux runs
+  skip them. Signed, catalog-signed, and invalid-signature publisher fixtures
+  remain explicitly unverified.
 - UAC audit mode (`Service/Uac`, `Sudolet.Uac`, `Sudolet.Policy`) is opt-in
   (`UAC Audit Enabled=1`, default off pending real VM capture fixture), observes
   Appinfo-verified Microsoft-Windows-LUA ETW event 15028 read-only, and evaluates

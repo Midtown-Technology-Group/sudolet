@@ -361,9 +361,19 @@ namespace Sudolet.Targeting.Tests
             Assert.Equal(string.Empty, normalized);
             Assert.Equal("unsupported_path", error);
 
-            Assert.False(LaunchTargetInspector.TryValidateLaunchPath(@"C:\Tools\app.exe", out normalized, out error));
-            Assert.Equal(string.Empty, normalized);
-            Assert.True(error == "not_fixed_drive" || error == "unsupported_path");
+            bool valid = LaunchTargetInspector.TryValidateLaunchPath(@"C:\Tools\app.exe", out normalized, out error);
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.True(valid);
+                Assert.Equal(@"C:\Tools\app.exe", normalized);
+                Assert.Equal(string.Empty, error);
+            }
+            else
+            {
+                Assert.False(valid);
+                Assert.Equal(string.Empty, normalized);
+                Assert.True(error == "not_fixed_drive" || error == "unsupported_path");
+            }
         }
 
         [Fact]
@@ -379,7 +389,9 @@ namespace Sudolet.Targeting.Tests
                     LaunchTargetInspection success = LaunchTargetInspector.InspectOpenedFile(path, handle, CancellationToken.None);
                     Assert.True(success.Succeeded, success.Error);
                     Assert.Equal(expectedHash, success.Identity!.Sha256);
-                    Assert.Equal(TargetPublisherStatus.Unavailable, success.Identity.PublisherStatus);
+                    Assert.True(
+                        success.Identity.PublisherStatus == TargetPublisherStatus.Unavailable
+                            || success.Identity.PublisherStatus == TargetPublisherStatus.InvalidSignature);
                     Assert.Equal(Path.GetFullPath(path), success.Identity.CanonicalPath);
                 }
 

@@ -355,19 +355,20 @@ namespace Sudolet.IntegrationTests
 
         private static JsonElement ReadLastAuditRecord(string auditFile, string expectedText)
         {
-            string? line = null;
             foreach (string candidate in File.ReadAllLines(auditFile).Reverse())
             {
-                if (candidate.Contains(expectedText, StringComparison.OrdinalIgnoreCase) || expectedText == "unsupported_path")
+                using JsonDocument document = JsonDocument.Parse(candidate);
+                JsonElement root = document.RootElement;
+                bool matched = expectedText == "unsupported_path"
+                    ? string.Equals(root.GetProperty("hashStatus").GetString(), "unsupported_path", StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(root.GetProperty("targetPath").GetString(), expectedText, StringComparison.OrdinalIgnoreCase);
+                if (matched)
                 {
-                    line = candidate;
-                    break;
+                    return root.Clone();
                 }
             }
 
-            Assert.NotNull(line);
-            using JsonDocument document = JsonDocument.Parse(line!);
-            return document.RootElement.Clone();
+            throw new InvalidOperationException("No matching launch audit record was found.");
         }
 
         private static void RunWithRetry(Action action)

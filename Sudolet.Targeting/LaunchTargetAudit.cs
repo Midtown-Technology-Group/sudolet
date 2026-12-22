@@ -248,7 +248,7 @@ namespace Sudolet.Targeting
                 return string.Empty;
             }
 
-            int limit = Math.Min(value!.Length, maximumLength);
+            int limit = Math.Min(value.Length, maximumLength);
             char[] characters = new char[limit];
             int count = 0;
             foreach (char character in value)
@@ -275,7 +275,7 @@ namespace Sudolet.Targeting
     /// </summary>
     public static class LaunchTargetAudit
     {
-        private static readonly IReadOnlyDictionary<TargetPublisherStatus, string> PublisherStatusNames =
+        private static readonly Dictionary<TargetPublisherStatus, string> PublisherStatusNames =
             new Dictionary<TargetPublisherStatus, string>
             {
                 [TargetPublisherStatus.Trusted] = "trusted",
@@ -421,20 +421,9 @@ namespace Sudolet.Targeting
             int maximumRequestsGlobal = MaximumRequestsGlobal,
             int maximumTrackedCallers = MaximumTrackedCallers)
         {
-            if (maximumRequestsPerCaller <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(maximumRequestsPerCaller));
-            }
-
-            if (maximumRequestsGlobal <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(maximumRequestsGlobal));
-            }
-
-            if (maximumTrackedCallers <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(maximumTrackedCallers));
-            }
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumRequestsPerCaller);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumRequestsGlobal);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumTrackedCallers);
 
             this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
             this.maximumRequestsPerCaller = maximumRequestsPerCaller;
@@ -550,15 +539,8 @@ namespace Sudolet.Targeting
         public static void AppendLine(string path, string line, long maximumBytes, int maximumBackups)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
-            if (maximumBytes <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(maximumBytes));
-            }
-
-            if (maximumBackups < 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(maximumBackups));
-            }
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBytes);
+            ArgumentOutOfRangeException.ThrowIfNegative(maximumBackups);
 
             RotateIfNeeded(path, maximumBytes, maximumBackups);
             File.AppendAllText(path, line, new UTF8Encoding(false));

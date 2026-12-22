@@ -58,10 +58,12 @@ source.
   WinVerifyTrust on the retained handle as SYSTEM, and logs policy decisions with
   `enforced=false`. Failed inspections are recorded as unknown without policy
   evaluation; audit is best-effort and never blocks grant/launch. Policy
-  enforcement is still pending. Residual limitation: signer certificate metadata
-  extraction still reopens the handle-derived canonical path as SYSTEM, and
-  uncancelable OS open/WinVerifyTrust calls can outlive the 5 s timeout while
-  remaining bounded by the four-worker cap and finally-revert behavior.
+  enforcement is still pending. Residual limitations: signer certificate metadata
+  extraction still reopens the handle-derived canonical path as SYSTEM; handle-based
+  WinVerifyTrust uses an empty path and does not perform catalog lookup, so
+  catalog-signed files may report unsigned; and uncancelable OS open/WinVerifyTrust
+  calls can outlive the 5 s timeout while remaining bounded by the four-worker cap
+  and finally-revert behavior.
 - Target paths, canonical paths, and audit records can contain usernames or
   personal path segments and are sensitive even behind the protected storage ACL.
   Launch audit Event Log output uses a single JSON document to avoid ambiguous

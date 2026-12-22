@@ -113,13 +113,15 @@ namespace Sudolet.Targeting
         {
             IntPtr fileInfoPtr = IntPtr.Zero;
             IntPtr trustDataPtr = IntPtr.Zero;
+            bool addedReference = false;
             try
             {
+                handle.DangerousAddRef(ref addedReference);
                 WinTrustFileInfo fileInfo = new WinTrustFileInfo
                 {
                     cbStruct = (uint)Marshal.SizeOf<WinTrustFileInfo>(),
                     pcwszFilePath = string.Empty,
-                    hFile = handle.DangerousGetHandle(),
+                    hFile = handle.DangerousGetHandle(), // NOSONAR: AddRef keeps the retained handle alive for the synchronous WinVerifyTrust call.
                     pgKnownSubject = IntPtr.Zero,
                 };
                 fileInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<WinTrustFileInfo>());
@@ -148,6 +150,11 @@ namespace Sudolet.Targeting
             }
             finally
             {
+                if (addedReference)
+                {
+                    handle.DangerousRelease();
+                }
+
                 if (trustDataPtr != IntPtr.Zero)
                 {
                     Marshal.FreeHGlobal(trustDataPtr);
