@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "synthetic-15028-timeout-or-missing-event",
+  "eventId": 15028,
+  "scenario": "timeout_or_missing_event",
+  "provenance": {
+    "kind": "synthetic",
+    "source": "negative fixture; no event payload",
+    "osBuild": null,
+    "sessionType": null,
+    "capturedAtUtc": null
+  },
+  "expected": {
+    "parse": "unparsed",
+    "targetPath": null,
+    "commandLine": null
+  },
+  "payloadBase64": null,
+  "notes": "Represents a cancelled/timeout prompt where no 15028 event arrives; no payload is fabricated."
+}
