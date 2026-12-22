@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "synthetic-15028-missing-command-line",
+  "eventId": 15028,
+  "scenario": "missing_command_line",
+  "provenance": {
+    "kind": "synthetic",
+    "source": "constructed from documented event 15028 UTF-16LE layout",
+    "osBuild": null,
+    "sessionType": null,
+    "capturedAtUtc": null
+  },
+  "expected": {
+    "parse": "parsed",
+    "targetPath": "C:\\Tools\\tool.exe",
+    "commandLine": "\"C:\\Tools\\tool.exe\""
+  },
+  "payloadBase64": "AAECA+IBAAD//wAAQwA6AFwAVABvAG8AbABzAFwAdABvAG8AbAAuAGUAeABlAAAAQwA6AFwAVABvAG8AbABzAFwAdABvAG8AbAAuAGUAeABlAAAAAAAAAAAA",
+  "notes": "Parser synthesizes a quoted target when the command line is absent; synthetic."
+}
