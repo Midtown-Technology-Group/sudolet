@@ -192,8 +192,12 @@ namespace Sudolet.Targeting
         private struct WinTrustFileInfo
         {
             public uint cbStruct;
+
+            [MarshalAs(UnmanagedType.LPWStr)]
             public string? pcwszFilePath;
+
             public IntPtr hFile;
+
             public IntPtr pgKnownSubject;
         }
 

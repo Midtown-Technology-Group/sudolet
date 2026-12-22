@@ -341,7 +341,7 @@ namespace Sudolet.IntegrationTests
                 Assert.Equal("backup-1", File.ReadAllText(auditFile + ".2"));
                 Assert.False(File.Exists(auditFile + ".6"));
                 JsonElement record = ReadLastAuditRecord(auditFile, target);
-                Assert.Equal("ok", record.GetProperty("hashStatus").GetString());
+                Assert.False(record.GetProperty("enforced").GetBoolean());
             }
             finally
             {

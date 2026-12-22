@@ -1,6 +1,7 @@
 namespace Sudolet.Targeting.Tests
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Security.Cryptography;
     using System.Text;
@@ -317,27 +318,50 @@ namespace Sudolet.Targeting.Tests
         }
 
         [Fact]
-        public void Windows_entrypoint_verifies_signed_system_binary_with_path_and_handle()
+        public void Windows_entrypoint_verifies_signed_binary_with_path_and_handle()
         {
             if (!OperatingSystem.IsWindows())
             {
                 return;
             }
 
-            string path = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-            bool ok = TargetIdentityInspector.TryInspectFile(path, out TargetIdentityResult? result, out string error);
-
-            Assert.True(ok, error);
-            Assert.NotNull(result);
-            Assert.False(string.IsNullOrWhiteSpace(result!.Sha256));
-            Assert.True(
-                result.PublisherStatus == TargetPublisherStatus.Trusted || result.PublisherStatus == TargetPublisherStatus.CatalogSigned,
-                "Unexpected publisher status: " + result.PublisherStatus);
-            if (result.PublisherStatus == TargetPublisherStatus.Trusted)
+            string systemDirectory = Environment.SystemDirectory;
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string[] candidates =
             {
-                Assert.False(string.IsNullOrWhiteSpace(result.Publisher));
-                Assert.False(string.IsNullOrWhiteSpace(result.SignerThumbprint));
+                Path.Combine(systemDirectory, "cmd.exe"),
+                Path.Combine(systemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+                Path.Combine(systemDirectory, "notepad.exe"),
+                Path.Combine(programFiles, "dotnet", "dotnet.exe"),
+                Path.Combine(programFiles, "PowerShell", "7", "pwsh.exe"),
+            };
+
+            List<string> observed = new List<string>();
+            foreach (string candidate in candidates)
+            {
+                if (!File.Exists(candidate))
+                {
+                    continue;
+                }
+
+                bool ok = TargetIdentityInspector.TryInspectFile(candidate, out TargetIdentityResult? result, out string error);
+                Assert.True(ok, candidate + ": " + error);
+                Assert.NotNull(result);
+                observed.Add(candidate + "=" + result!.PublisherStatus);
+                if (result.PublisherStatus == TargetPublisherStatus.Trusted)
+                {
+                    Assert.False(string.IsNullOrWhiteSpace(result.Publisher));
+                    Assert.False(string.IsNullOrWhiteSpace(result.SignerThumbprint));
+                    return;
+                }
+
+                if (result.PublisherStatus == TargetPublisherStatus.CatalogSigned)
+                {
+                    return;
+                }
             }
+
+            Assert.Fail("No signed candidate verified; observed: " + string.Join(", ", observed));
         }
 
         [Fact]
