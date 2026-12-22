@@ -50,9 +50,11 @@ Rules:
 - `provenance.kind` is `synthetic` or `real`. Real fixtures must include the
   exact Windows OS build, session type (`console`, `rdp`, etc.), and UTC capture
   time; synthetic fixtures must not claim VM evidence.
-- `expected.parse` is `parsed` or `unparsed`. Parsed fixtures require
-  `targetPath` and `commandLine`; unparsed/missing-event fixtures carry `null`
-  payload and must parse to `null`, never a guessed target.
+- `expected.parse` is `parsed`, `unparsed`, or `no_event`. Parsed fixtures
+  require `targetPath` and `commandLine`. Unparsed fixtures retain non-empty
+  sanitized payload bytes that reproduce a parser failure and must parse to
+  `null`, never a guessed target. Missing-event fixtures set `payloadBase64` to
+  `null` and use `no_event`; they must not fabricate payload bytes.
 - Never include raw usernames, SIDs, hostnames, tenant names, command-line
   arguments, credentials, or raw ETL data. Use synthetic placeholder paths and
   arguments in committed fixtures. A second reviewer checks sanitization.
@@ -64,8 +66,8 @@ Rules:
 | Interactive `.exe` request, allow | `synthetic-15028-exe-install` | Synthetic replay only; real capture pending VM |
 | Interactive `.msi` request, allow | `synthetic-15028-msi-install` | Synthetic replay only; real capture pending VM |
 | Command line missing | `synthetic-15028-missing-command-line` | Synthetic replay only |
-| Unparsed payload | `synthetic-15028-unparsed-payload` | Synthetic replay only; real malformed capture pending VM |
-| Prompt cancelled/timeout with no 15028 event | `synthetic-15028-timeout-or-missing-event` | Synthetic negative case; real observation pending VM |
+| Unparsed payload | `synthetic-15028-unparsed-payload` (`unparsed`, sanitized bytes) | Synthetic replay only; real malformed capture pending VM |
+| Prompt cancelled/timeout with no 15028 event | `synthetic-15028-timeout-or-missing-event` (`no_event`, null payload) | Synthetic negative case; real observation pending VM |
 | Prompt denied/cancelled with 15028 present | Not yet captured | Pending VM; do not assume payload differs from allow |
 | RDP / remote session attribution | Not yet captured | Pending VM; attribution is best-effort console-session |
 | Windows 11 Administrator Protection | Not yet verified | Pending: confirm whether LUA 15031 (approved) and 15032 (denied/failed) are emitted; do not add parser support from assumption alone |

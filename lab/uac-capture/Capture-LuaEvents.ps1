@@ -26,9 +26,15 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-$etlPath = Join-Path $OutputDirectory 'lua-capture.etl'
+$etlPath = [System.IO.Path]::GetFullPath((Join-Path $OutputDirectory 'lua-capture.etl'))
+$stateFile = Join-Path ([System.IO.Path]::GetTempPath()) 'sudolet-uac-capture-active.txt'
 
 if ($Action -eq 'Start') {
+    if (Test-Path -LiteralPath $stateFile) {
+        $active = (Get-Content -LiteralPath $stateFile -Raw).Trim()
+        throw "A capture is already recorded as active ($active). Stop it first or remove the stale marker: $stateFile"
+    }
+
     if (Test-Path -LiteralPath $etlPath) {
         throw "Refusing to overwrite existing capture: $etlPath"
     }
@@ -38,21 +44,32 @@ if ($Action -eq 'Start') {
         throw "logman.exe create trace failed with exit code $LASTEXITCODE."
     }
 
+    Set-Content -LiteralPath $stateFile -Value $etlPath -Encoding UTF8
     Write-Host "Started $sessionName -> $etlPath"
-    Write-Host 'Run one scenario from docs/UAC-VALIDATION.md, record the observed outcome, then run this script with -Action Stop.'
+    Write-Host 'Run one scenario from docs/UAC-VALIDATION.md, record the observed outcome, then run this script with -Action Stop and the same -OutputDirectory.'
 }
 else {
+    if (-not (Test-Path -LiteralPath $stateFile)) {
+        throw "No active capture marker was found: $stateFile"
+    }
+
+    $activeEtlPath = (Get-Content -LiteralPath $stateFile -Raw).Trim()
+    if (-not [string]::Equals($activeEtlPath, $etlPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Active capture is at $activeEtlPath, not $etlPath. Re-run -Action Stop with the matching -OutputDirectory; the session was not stopped."
+    }
+
     & logman.exe stop $sessionName -ets
     if ($LASTEXITCODE -ne 0) {
         throw "logman.exe stop failed with exit code $LASTEXITCODE."
     }
 
-    if (-not (Test-Path -LiteralPath $etlPath)) {
-        throw "Capture file was not found: $etlPath"
+    if (-not (Test-Path -LiteralPath $activeEtlPath)) {
+        throw "Capture file was not found: $activeEtlPath"
     }
 
-    $hash = (Get-FileHash -LiteralPath $etlPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    Write-Host "Stopped $sessionName. Raw capture: $etlPath"
+    $hash = (Get-FileHash -LiteralPath $activeEtlPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    Remove-Item -LiteralPath $stateFile -Force
+    Write-Host "Stopped $sessionName. Raw capture: $activeEtlPath"
     Write-Host "SHA256: $hash"
     Write-Host 'Keep the ETL local. Extract, sanitize, and review before creating any committed fixture.'
 }

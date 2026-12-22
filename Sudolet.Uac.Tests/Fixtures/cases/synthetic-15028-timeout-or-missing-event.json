@@ -11,7 +11,7 @@
     "capturedAtUtc": null
   },
   "expected": {
-    "parse": "unparsed",
+    "parse": "no_event",
     "targetPath": null,
     "commandLine": null
   },

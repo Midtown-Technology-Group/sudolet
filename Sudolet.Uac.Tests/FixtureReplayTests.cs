@@ -21,6 +21,7 @@ namespace Sudolet.Uac.Tests
             HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int parsedCount = 0;
             int unparsedCount = 0;
+            int noEventCount = 0;
             foreach (string file in files)
             {
                 using JsonDocument document = JsonDocument.Parse(File.ReadAllText(file));
@@ -44,12 +45,24 @@ namespace Sudolet.Uac.Tests
 
                 JsonElement expected = root.GetProperty("expected");
                 string expectedParse = expected.GetProperty("parse").GetString() ?? string.Empty;
-                Assert.True(expectedParse == "parsed" || expectedParse == "unparsed", "Unsupported expected parse value: " + expectedParse);
+                Assert.True(expectedParse == "parsed" || expectedParse == "unparsed" || expectedParse == "no_event", "Unsupported expected parse value: " + expectedParse);
 
                 byte[]? payload = null;
                 if (root.TryGetProperty("payloadBase64", out JsonElement payloadElement) && payloadElement.ValueKind == JsonValueKind.String)
                 {
                     payload = Convert.FromBase64String(payloadElement.GetString() ?? string.Empty);
+                }
+
+                if (expectedParse == "no_event")
+                {
+                    Assert.Null(payload);
+                    noEventCount++;
+                }
+                else if (expectedParse == "unparsed")
+                {
+                    Assert.NotNull(payload);
+                    Assert.NotEmpty(payload!);
+                    unparsedCount++;
                 }
 
                 UacConsentRequest? request = UacConsentPayloadParser.Parse(payload);
@@ -62,13 +75,13 @@ namespace Sudolet.Uac.Tests
                 }
                 else
                 {
-                    unparsedCount++;
                     Assert.Null(request);
                 }
             }
 
             Assert.True(parsedCount > 0);
             Assert.True(unparsedCount > 0);
+            Assert.True(noEventCount > 0);
         }
     }
 }
