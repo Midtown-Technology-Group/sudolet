@@ -68,16 +68,15 @@ namespace Sudolet.Targeting
 
         public PublisherVerificationResult VerifyPublisher(SafeFileHandle handle, string canonicalPath, string sha256)
         {
-            int result = VerifyFileSignature(handle);
+            int result = VerifyFileSignature(handle, canonicalPath);
             if (result == 0)
             {
                 try
                 {
-                    // shortcut: trust is evaluated on the retained handle, but signer metadata
-                    // extraction still reopens the handle-derived canonical path. The handle is
-                    // held read-share for the whole inspection, and verification runs after
-                    // impersonation revert as SYSTEM (machine trust), never with caller trust stores.
-                    // Upgrade to handle/state-data cert extraction if Windows provides a reviewable path.
+                    // WinVerifyTrust requires pcwszFilePath even when hFile is supplied.
+                    // The retained handle was opened with FileShare.Read (denying write/delete)
+                    // on the canonical path derived from that same handle, pinning the object
+                    // for the trust check; signer metadata extraction still reopens the path.
 #pragma warning disable SYSLIB0057 // Win32 signed-PE certificate extraction; no portable replacement exists for CreateFromSignedFile.
                     using X509Certificate certificate = X509Certificate.CreateFromSignedFile(canonicalPath);
 #pragma warning restore SYSLIB0057
@@ -109,7 +108,7 @@ namespace Sudolet.Targeting
             return new PublisherVerificationResult(TargetPublisherStatus.InvalidSignature, error: "invalid_signature");
         }
 
-        private static int VerifyFileSignature(SafeFileHandle handle)
+        private static int VerifyFileSignature(SafeFileHandle handle, string canonicalPath)
         {
             IntPtr fileInfoPtr = IntPtr.Zero;
             IntPtr trustDataPtr = IntPtr.Zero;
@@ -120,7 +119,7 @@ namespace Sudolet.Targeting
                 WinTrustFileInfo fileInfo = new WinTrustFileInfo
                 {
                     cbStruct = (uint)Marshal.SizeOf<WinTrustFileInfo>(),
-                    pcwszFilePath = string.Empty,
+                    pcwszFilePath = canonicalPath,
                     hFile = handle.DangerousGetHandle(), // NOSONAR: AddRef keeps the retained handle alive for the synchronous WinVerifyTrust call.
                     pgKnownSubject = IntPtr.Zero,
                 };

@@ -148,7 +148,7 @@ namespace Sudolet.UI.Core
                 }
 
                 this.SetStatus(UiStrings.Granting, string.Empty);
-                await this.AuditLaunchTargetBestEffortAsync(cancellationToken);
+                this.QueueLaunchTargetAudit();
                 ElevationStatus status = await this.client.AddUserToAdministratorsGroupAsync(reason, cancellationToken);
                 await this.CompleteGrantAsync(status, cancellationToken);
             }
@@ -188,20 +188,26 @@ namespace Sudolet.UI.Core
             return (true, reason ?? string.Empty);
         }
 
-        private async Task AuditLaunchTargetBestEffortAsync(CancellationToken cancellationToken)
+        private void QueueLaunchTargetAudit()
         {
             if (this.pendingLaunch == null)
             {
                 return;
             }
 
+            // Audit is advisory and deliberately concurrent with grant/launch: a slow or
+            // unavailable audit service must not delay or fail elevation.
+            _ = this.AuditLaunchTargetBestEffortAsync(this.pendingLaunch.TargetPath, CancellationToken.None);
+        }
+
+        private async Task AuditLaunchTargetBestEffortAsync(string targetPath, CancellationToken cancellationToken)
+        {
             try
             {
-                await this.client.AuditLaunchTargetAsync(this.pendingLaunch.TargetPath, cancellationToken);
+                await this.client.AuditLaunchTargetAsync(targetPath, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            catch (Exception exception)
             {
-                // Audit is advisory and must never block grant/launch availability.
                 System.Diagnostics.Debug.WriteLine("Launch target audit failed: " + exception.GetType().Name);
             }
         }

@@ -452,6 +452,50 @@ namespace Sudolet.UI.Core.Tests
             Assert.False(vm.HasError);
         }
 
+        [Fact]
+        public async Task Audit_cancellation_is_best_effort_and_still_grants()
+        {
+            FakeClient client = new FakeClient
+            {
+                Authorized = true,
+                InList = false,
+                ThrowOnAudit = new OperationCanceledException(),
+            };
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, new FakeLauncher(), pending);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(AddOnly, client.Calls);
+            Assert.True(vm.IsAdministrator);
+            Assert.False(vm.HasError);
+        }
+
+        [Fact]
+        public async Task Hanging_audit_does_not_delay_grant_or_launch()
+        {
+            FakeClient client = new FakeClient
+            {
+                Authorized = true,
+                InList = false,
+                AuditGate = new TaskCompletionSource(),
+            };
+            FakeLauncher launcher = new FakeLauncher();
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Equal(ExpectedTarget, client.AuditTargets);
+            Assert.Equal(CancellationToken.None, client.LastAuditToken);
+            Assert.Equal(1, launcher.Calls);
+            Assert.True(vm.IsAdministrator);
+            Assert.False(vm.HasError);
+            Assert.False(vm.IsBusy);
+        }
+
         private static ElevationViewModel Create(
             FakeClient client,
             FakeSettings settings,
@@ -473,6 +517,10 @@ namespace Sudolet.UI.Core.Tests
             public Exception? ThrowOnAdd { get; set; }
 
             public Exception? ThrowOnAudit { get; set; }
+
+            public TaskCompletionSource? AuditGate { get; set; }
+
+            public CancellationToken LastAuditToken { get; private set; }
 
             public List<string> AuditTargets { get; } = new List<string>();
 
@@ -516,6 +564,7 @@ namespace Sudolet.UI.Core.Tests
 
             public Task AuditLaunchTargetAsync(string targetPath, CancellationToken cancellationToken = default)
             {
+                this.LastAuditToken = cancellationToken;
                 if (this.ThrowOnAudit != null)
                 {
                     throw this.ThrowOnAudit;
@@ -523,7 +572,7 @@ namespace Sudolet.UI.Core.Tests
 
                 this.AuditTargets.Add(targetPath);
                 this.Calls.Add("audit");
-                return Task.CompletedTask;
+                return this.AuditGate?.Task ?? Task.CompletedTask;
             }
 
             public Task<bool> RemoveUserFromAdministratorsGroupAsync(RemovalReason reason, CancellationToken cancellationToken = default)

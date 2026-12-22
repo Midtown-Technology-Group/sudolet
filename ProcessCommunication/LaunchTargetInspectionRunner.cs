@@ -21,12 +21,29 @@ namespace Sudolet
         private const uint DuplicateSameAccess = 0x00000002;
 
         private readonly CancellationToken shutdownToken;
+        private readonly TimeSpan timeout;
+        private readonly Func<SafePipeHandle, string, CancellationToken, LaunchTargetInspection> workerOverride;
         private int activeInspections;
         private long abandonedInspections;
 
-        public LaunchTargetInspectionRunner(CancellationToken shutdownToken)
+        internal LaunchTargetInspectionRunner(CancellationToken shutdownToken)
+            : this(shutdownToken, LaunchTargetInspector.DefaultTimeout, null)
         {
+        }
+
+        internal LaunchTargetInspectionRunner(
+            CancellationToken shutdownToken,
+            TimeSpan timeout,
+            Func<SafePipeHandle, string, CancellationToken, LaunchTargetInspection> workerOverride)
+        {
+            if (timeout <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(timeout));
+            }
+
             this.shutdownToken = shutdownToken;
+            this.timeout = timeout;
+            this.workerOverride = workerOverride;
         }
 
         public long AbandonedInspections => Interlocked.Read(ref this.abandonedInspections);
@@ -56,7 +73,7 @@ namespace Sudolet
                 }
 
                 pendingHandle = new SafePipeHandle(duplicatedHandle, ownsHandle: true);
-                CancellationTokenSource timeoutSource = new CancellationTokenSource(LaunchTargetInspector.DefaultTimeout);
+                CancellationTokenSource timeoutSource = new CancellationTokenSource(this.timeout);
                 CancellationTokenSource linkedSource = CancellationTokenSource.CreateLinkedTokenSource(timeoutSource.Token, this.shutdownToken);
                 SafePipeHandle workerHandle = pendingHandle;
                 Task<LaunchTargetInspection> worker = Task.Run(
@@ -76,24 +93,21 @@ namespace Sudolet
 
                 try
                 {
-                    return await worker.WaitAsync(LaunchTargetInspector.DefaultTimeout, this.shutdownToken).ConfigureAwait(false);
+                    return await worker.WaitAsync(this.timeout, this.shutdownToken).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {
-                    await timeoutSource.CancelAsync().ConfigureAwait(false);
                     Interlocked.Increment(ref this.abandonedInspections);
                     return LaunchTargetInspection.Failure(normalizedPath, "timeout");
                 }
                 catch (OperationCanceledException)
                 {
-                    await timeoutSource.CancelAsync().ConfigureAwait(false);
                     return LaunchTargetInspection.Failure(
                         normalizedPath,
                         this.shutdownToken.IsCancellationRequested ? "service_stopping" : "timeout");
                 }
                 catch (Exception exception)
                 {
-                    await timeoutSource.CancelAsync().ConfigureAwait(false);
                     System.Diagnostics.Debug.WriteLine("Launch target inspection worker failed: " + exception.GetType().Name);
                     return LaunchTargetInspection.Failure(normalizedPath, "inspection_failed");
                 }
@@ -114,6 +128,11 @@ namespace Sudolet
             {
                 try
                 {
+                    if (this.workerOverride != null)
+                    {
+                        return this.workerOverride(pipeHandle, normalizedPath, cancellationToken);
+                    }
+
                     return InspectUnderCallerToken(pipeHandle, normalizedPath, cancellationToken);
                 }
                 catch (Exception exception)

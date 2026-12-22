@@ -251,11 +251,19 @@ namespace Sudolet.Targeting
             int limit = Math.Min(value.Length, maximumLength);
             char[] characters = new char[limit];
             int count = 0;
-            foreach (char character in value)
+            for (int index = 0; index < value.Length && count < maximumLength; index++)
             {
-                if (count == limit)
+                char character = value[index];
+                if (char.IsHighSurrogate(character) && index + 1 < value.Length && char.IsLowSurrogate(value[index + 1]))
                 {
-                    break;
+                    if (count + 2 > maximumLength)
+                    {
+                        break;
+                    }
+
+                    characters[count++] = character;
+                    characters[count++] = value[++index];
+                    continue;
                 }
 
                 bool safe = !char.IsControl(character)

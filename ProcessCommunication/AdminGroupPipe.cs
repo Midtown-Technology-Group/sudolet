@@ -80,17 +80,21 @@ namespace Sudolet
         private const int BufferSize = 16384;
         private const int MaxRequestBytes = 4096;
         private const int RequestTimeoutMilliseconds = 2000;
+        private const int TokenQueryAccess = 0x0008;
+        private const int ErrorNoToken = 1008;
 
         private readonly string pipeName;
         private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
         private readonly AdminGroupManipulator manipulator = new AdminGroupManipulator();
-        private readonly LaunchAuditService launchAuditService = new LaunchAuditService();
-        private readonly LaunchAuditRateLimiter launchRateLimiter = new LaunchAuditRateLimiter();
+        private readonly LaunchAuditService launchAuditService;
+        private readonly LaunchAuditRateLimiter launchRateLimiter;
         private readonly LaunchTargetInspectionRunner launchRunner;
         private readonly ConcurrentDictionary<int, Task> handlers = new ConcurrentDictionary<int, Task>();
         private Task acceptLoop;
         private int nextHandlerId;
         private bool disposed;
+        private long serviceIdentityChecks;
+        private long impersonationLeaks;
 
         [DllImport("advapi32.dll", SetLastError = true)]
         private static extern bool ImpersonateNamedPipeClient(IntPtr hNamedPipe);
@@ -98,10 +102,24 @@ namespace Sudolet
         [DllImport("advapi32.dll", SetLastError = true)]
         private static extern bool RevertToSelf();
 
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenThreadToken(IntPtr threadHandle, int desiredAccess, bool openAsSelf, out IntPtr tokenHandle);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentThread();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetNamedPipeClientProcessId(IntPtr hNamedPipe, out uint clientProcessId);
 
         public AdminGroupPipeServer(string pipeName = PipeName)
+            : this(pipeName, new LaunchAuditService(), new LaunchAuditRateLimiter())
+        {
+        }
+
+        internal AdminGroupPipeServer(string pipeName, LaunchAuditService auditService, LaunchAuditRateLimiter rateLimiter)
         {
             if (string.IsNullOrWhiteSpace(pipeName) || pipeName.Length > 200)
             {
@@ -109,6 +127,8 @@ namespace Sudolet
             }
 
             this.pipeName = pipeName;
+            this.launchAuditService = auditService ?? throw new ArgumentNullException(nameof(auditService));
+            this.launchRateLimiter = rateLimiter ?? throw new ArgumentNullException(nameof(rateLimiter));
             this.launchRunner = new LaunchTargetInspectionRunner(this.cancellation.Token);
         }
 
@@ -185,15 +205,19 @@ namespace Sudolet
 
         public LaunchAuditHealth GetLaunchAuditHealth()
         {
-            return new LaunchAuditHealth(
-                this.launchAuditService.AcceptedRecords,
-                this.launchAuditService.EventLogWriteFailures,
-                this.launchAuditService.AuditFileWriteFailures,
-                this.launchAuditService.RulesLoadFailures,
-                this.launchRateLimiter.RejectedCount,
-                this.launchRunner.AbandonedInspections,
-                this.launchRunner.ActiveInspections,
-                this.launchAuditService.LastAuditFileError);
+            return new LaunchAuditHealth
+            {
+                AcceptedRecords = this.launchAuditService.AcceptedRecords,
+                EventLogWriteFailures = this.launchAuditService.EventLogWriteFailures,
+                AuditFileWriteFailures = this.launchAuditService.AuditFileWriteFailures,
+                RulesLoadFailures = this.launchAuditService.RulesLoadFailures,
+                RateLimitedRequests = this.launchRateLimiter.RejectedCount,
+                AbandonedInspections = this.launchRunner.AbandonedInspections,
+                ActiveInspections = this.launchRunner.ActiveInspections,
+                ServiceIdentityChecks = Interlocked.Read(ref this.serviceIdentityChecks),
+                ImpersonationLeaks = Interlocked.Read(ref this.impersonationLeaks),
+                LastAuditFileError = this.launchAuditService.LastAuditFileError,
+            };
         }
 
         private NamedPipeServerStream CreatePipe(bool firstInstance)
@@ -534,12 +558,31 @@ namespace Sudolet
             response.Ok = true;
         }
 
-        private static void EnsureServiceIdentity()
+        private void EnsureServiceIdentity()
         {
             if (!RevertToSelf())
             {
                 Environment.FailFast("Sudolet failed to revert client impersonation.");
             }
+
+            if (IsCurrentThreadImpersonating())
+            {
+                Interlocked.Increment(ref this.impersonationLeaks);
+                Environment.FailFast("Sudolet client impersonation remained active before audit work.");
+            }
+
+            Interlocked.Increment(ref this.serviceIdentityChecks);
+        }
+
+        private static bool IsCurrentThreadImpersonating()
+        {
+            if (OpenThreadToken(GetCurrentThread(), TokenQueryAccess, true, out IntPtr tokenHandle))
+            {
+                CloseHandle(tokenHandle);
+                return true;
+            }
+
+            return Marshal.GetLastWin32Error() != ErrorNoToken;
         }
 
         private static UserIdentitySnapshot CaptureClientIdentity(NamedPipeServerStream pipe)

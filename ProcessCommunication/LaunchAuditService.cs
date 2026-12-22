@@ -26,41 +26,25 @@ namespace Sudolet
 
     public sealed class LaunchAuditHealth
     {
-        public LaunchAuditHealth(
-            long acceptedRecords,
-            long eventLogWriteFailures,
-            long auditFileWriteFailures,
-            long rulesLoadFailures,
-            long rateLimitedRequests,
-            long abandonedInspections,
-            int activeInspections,
-            string lastAuditFileError = "")
-        {
-            this.AcceptedRecords = acceptedRecords;
-            this.EventLogWriteFailures = eventLogWriteFailures;
-            this.AuditFileWriteFailures = auditFileWriteFailures;
-            this.RulesLoadFailures = rulesLoadFailures;
-            this.RateLimitedRequests = rateLimitedRequests;
-            this.AbandonedInspections = abandonedInspections;
-            this.ActiveInspections = activeInspections;
-            this.LastAuditFileError = lastAuditFileError;
-        }
+        public long AcceptedRecords { get; init; }
 
-        public long AcceptedRecords { get; }
+        public long EventLogWriteFailures { get; init; }
 
-        public long EventLogWriteFailures { get; }
+        public long AuditFileWriteFailures { get; init; }
 
-        public long AuditFileWriteFailures { get; }
+        public long RulesLoadFailures { get; init; }
 
-        public long RulesLoadFailures { get; }
+        public long RateLimitedRequests { get; init; }
 
-        public long RateLimitedRequests { get; }
+        public long AbandonedInspections { get; init; }
 
-        public long AbandonedInspections { get; }
+        public int ActiveInspections { get; init; }
 
-        public int ActiveInspections { get; }
+        public long ServiceIdentityChecks { get; init; }
 
-        public string LastAuditFileError { get; }
+        public long ImpersonationLeaks { get; init; }
+
+        public string LastAuditFileError { get; init; } = string.Empty;
     }
 
     /// <summary>
@@ -73,8 +57,15 @@ namespace Sudolet
         private const string AuditFileName = "launch-audit.jsonl";
         private const int ErrorLogIntervalSeconds = 60;
 
+        // Serializes audit file rotation/appends only. EncryptedSettings.SyncRoot is
+        // acquired briefly inside EnsureSecureStorage before the audit I/O, never
+        // across the audit file read/write operations that could block expiry work.
+        private static readonly Lock AuditFileGate = new Lock();
+
         private readonly Lock rulesGate = new Lock();
         private readonly Lock errorLogGate = new Lock();
+        private readonly Func<LaunchAuditRecord, bool> eventLogWriter;
+        private readonly Func<LaunchAuditRecord, bool> auditFileWriter;
         private UacRuleSet currentRules = UacRuleStore.CreateDefaultRuleSet();
         private DateTime nextErrorLogUtc = DateTime.MinValue;
         private long eventLogWriteFailures;
@@ -82,6 +73,17 @@ namespace Sudolet
         private long rulesLoadFailures;
         private long acceptedRecords;
         private string lastAuditFileError = string.Empty;
+
+        public LaunchAuditService()
+            : this(WriteEventLogDefault, WriteAuditFileDefault)
+        {
+        }
+
+        internal LaunchAuditService(Func<LaunchAuditRecord, bool> eventLogWriter, Func<LaunchAuditRecord, bool> auditFileWriter)
+        {
+            this.eventLogWriter = eventLogWriter ?? throw new ArgumentNullException(nameof(eventLogWriter));
+            this.auditFileWriter = auditFileWriter ?? throw new ArgumentNullException(nameof(auditFileWriter));
+        }
 
         public long EventLogWriteFailures => Interlocked.Read(ref this.eventLogWriteFailures);
 
@@ -106,6 +108,30 @@ namespace Sudolet
             }
 
             return new LaunchAuditResult(record, eventLogWritten, jsonlWritten);
+        }
+
+        private static bool WriteEventLogDefault(LaunchAuditRecord record)
+        {
+            ApplicationLog.WriteEvent(
+                LaunchAuditFormatter.ToEventLogSummary(record),
+                EventID.LaunchAuditObserved,
+                System.Diagnostics.EventLogEntryType.Information);
+            return true;
+        }
+
+        private static bool WriteAuditFileDefault(LaunchAuditRecord record)
+        {
+            string line = LaunchAuditFormatter.ToJsonLine(record) + "\n";
+            EncryptedSettings.EnsureSecureStorage();
+            lock (AuditFileGate)
+            {
+                string directory = Path.GetDirectoryName(EncryptedSettings.SettingsFilePath)
+                    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Sudolet");
+                string path = Path.Combine(directory, AuditFileName);
+                LaunchAuditLogFile.AppendLine(path, line);
+            }
+
+            return true;
         }
 
         private UacRuleSet LoadRules()
@@ -138,11 +164,14 @@ namespace Sudolet
         {
             try
             {
-                ApplicationLog.WriteEvent(
-                    LaunchAuditFormatter.ToEventLogSummary(record),
-                    EventID.LaunchAuditObserved,
-                    System.Diagnostics.EventLogEntryType.Information);
-                return true;
+                if (this.eventLogWriter(record))
+                {
+                    return true;
+                }
+
+                Interlocked.Increment(ref this.eventLogWriteFailures);
+                this.LogFailureRateLimited("Launch audit event log sink rejected the record.");
+                return false;
             }
             catch (Exception exception)
             {
@@ -156,16 +185,16 @@ namespace Sudolet
         {
             try
             {
-                lock (EncryptedSettings.SyncRoot)
+                if (this.auditFileWriter(record))
                 {
-                    EncryptedSettings.EnsureSecureStorage();
-                    string directory = Path.GetDirectoryName(EncryptedSettings.SettingsFilePath)
-                        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Sudolet");
-                    string path = Path.Combine(directory, AuditFileName);
-                    LaunchAuditLogFile.AppendLine(path, LaunchAuditFormatter.ToJsonLine(record) + "\n");
                     Volatile.Write(ref this.lastAuditFileError, string.Empty);
                     return true;
                 }
+
+                Interlocked.Increment(ref this.auditFileWriteFailures);
+                Volatile.Write(ref this.lastAuditFileError, "sink_rejected");
+                this.LogFailureRateLimited("Launch audit file sink rejected the record.");
+                return false;
             }
             catch (Exception exception)
             {

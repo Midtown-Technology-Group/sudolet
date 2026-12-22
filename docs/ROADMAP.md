@@ -30,10 +30,12 @@ driver work is gated by [ADR 0001](adr/0001-kernel-driver-gate.md).
   `packaging/Register-SudoletShellVerbs.ps1`.
 - Done: service-side audit-only target inspection and policy logging keyed by
   canonical path, SHA-256, publisher, and signer thumbprint, using the W3
-  handle inspector (caller-token file open, then handle-based hash/WinVerifyTrust
-  after revert) and existing `Sudolet.Policy` rules. Audit is authorized and
-  rate-limited before any inspection/write, failure stays `unknown`, and all
-  decisions remain `enforced=false`.
+  handle inspector (caller-token file open, retained-handle hash, and
+  path+handle WinVerifyTrust after revert) and existing `Sudolet.Policy` rules.
+  The UI queues audit without awaiting it so service latency cannot delay or
+  block grant/launch; audit is authorized and rate-limited before any
+  inspection/write, failure stays `unknown`, and all decisions remain
+  `enforced=false`.
 - Remaining: register shell verbs through the MSI/installer lifecycle; enforce
   allow/deny policy on launch. Real enforcement needs Milestone 4 token elevation
   rather than group membership. Residual publisher metadata path-based extraction,

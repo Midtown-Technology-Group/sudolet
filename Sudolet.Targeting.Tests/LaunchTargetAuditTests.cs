@@ -314,13 +314,17 @@ namespace Sudolet.Targeting.Tests
         }
 
         [Fact]
-        public void Formatter_sanitize_handles_empty_controls_and_lengths()
+        public void Formatter_sanitize_handles_empty_controls_lengths_and_surrogate_pairs()
         {
             Assert.Equal(string.Empty, LaunchAuditFormatter.Sanitize(null, 10));
             Assert.Equal(string.Empty, LaunchAuditFormatter.Sanitize("value", 0));
             Assert.Equal("ab   cd", LaunchAuditFormatter.Sanitize("ab\"\r\ncd", 10));
             Assert.Equal("ab", LaunchAuditFormatter.Sanitize("abcdef", 2));
             Assert.Equal(string.Empty, LaunchAuditFormatter.Sanitize("\u202E\"", 10));
+
+            string surrogatePair = "\U0001F600";
+            Assert.Equal("a", LaunchAuditFormatter.Sanitize("a" + surrogatePair, 2));
+            Assert.Equal("a" + surrogatePair, LaunchAuditFormatter.Sanitize("a" + surrogatePair, 3));
         }
 
         [Fact]

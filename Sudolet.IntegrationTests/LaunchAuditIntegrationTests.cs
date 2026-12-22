@@ -97,6 +97,8 @@ namespace Sudolet.IntegrationTests
                     () => RunWithRetry(() => accepted = client.AuditLaunchTarget(target)));
 
                 LaunchAuditHealth health = server.GetLaunchAuditHealth();
+                Assert.True(health.ServiceIdentityChecks >= 1);
+                Assert.Equal(0, health.ImpersonationLeaks);
                 int linesAfter = File.Exists(auditFile) ? File.ReadAllLines(auditFile).Length : 0;
                 Assert.True(
                     linesAfter > linesBefore,
@@ -189,9 +191,13 @@ namespace Sudolet.IntegrationTests
             using LocalUserFixture user = new LocalUserFixture();
             string pipeName = NewPipeName();
             string target = CreateReadableTarget();
+            DateTimeOffset fixedWindow = new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero);
             try
             {
-                using AdminGroupPipeServer server = new AdminGroupPipeServer(pipeName);
+                using AdminGroupPipeServer server = new AdminGroupPipeServer(
+                    pipeName,
+                    new LaunchAuditService(),
+                    new LaunchAuditRateLimiter(() => fixedWindow));
                 server.Start();
                 using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
 
@@ -305,6 +311,183 @@ namespace Sudolet.IntegrationTests
             }
         }
 
+        [WindowsIntegrationFact]
+        public void Audit_rotates_protected_jsonl_and_bounds_backups()
+        {
+            EnsureAuditPrerequisites();
+            using LocalUserFixture user = new LocalUserFixture();
+            string pipeName = NewPipeName();
+            string target = CreateReadableTarget();
+            string auditFile = LaunchAuditPath();
+            try
+            {
+                File.WriteAllBytes(auditFile, new byte[LaunchAuditLogFile.MaximumFileBytes + 1]);
+                for (int index = 1; index <= LaunchAuditLogFile.MaximumBackups; index++)
+                {
+                    File.WriteAllText(auditFile + "." + index, "backup-" + index);
+                }
+
+                using AdminGroupPipeServer server = new AdminGroupPipeServer(pipeName);
+                server.Start();
+                using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
+                bool accepted = false;
+                LocalUserFixture.RunAs(
+                    LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
+                    () => RunWithRetry(() => accepted = client.AuditLaunchTarget(target)));
+
+                Assert.True(accepted);
+                Assert.Equal(LaunchAuditLogFile.MaximumFileBytes + 1, new FileInfo(auditFile + ".1").Length);
+                Assert.Equal("backup-4", File.ReadAllText(auditFile + ".5"));
+                Assert.Equal("backup-1", File.ReadAllText(auditFile + ".2"));
+                Assert.False(File.Exists(auditFile + ".6"));
+                JsonElement record = ReadLastAuditRecord(auditFile, target);
+                Assert.Equal("ok", record.GetProperty("hashStatus").GetString());
+            }
+            finally
+            {
+                DeleteTarget(target);
+                DeleteFileIfExists(auditFile);
+                for (int index = 1; index <= LaunchAuditLogFile.MaximumBackups; index++)
+                {
+                    DeleteFileIfExists(auditFile + "." + index);
+                }
+            }
+        }
+
+        [WindowsIntegrationFact]
+        public void Audit_global_rate_limit_applies_across_callers()
+        {
+            EnsureAuditPrerequisites();
+            using LocalUserFixture user1 = new LocalUserFixture();
+            using LocalUserFixture user2 = new LocalUserFixture();
+            using LocalUserFixture user3 = new LocalUserFixture();
+            using LocalUserFixture user4 = new LocalUserFixture();
+            string pipeName = NewPipeName();
+            string longPath = @"C:\" + new string('g', LaunchTargetInspector.MaximumPathLength + 10) + ".exe";
+            LaunchAuditService auditService = new LaunchAuditService(_ => true, _ => true);
+            DateTimeOffset fixedWindow = new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero);
+            using AdminGroupPipeServer server = new AdminGroupPipeServer(
+                pipeName,
+                auditService,
+                new LaunchAuditRateLimiter(() => fixedWindow));
+            server.Start();
+            using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
+
+            foreach (LocalUserFixture user in new[] { user1, user2, user3 })
+            {
+                LocalUserFixture.RunAs(
+                    LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
+                    () =>
+                    {
+                        for (int index = 0; index < LaunchAuditRateLimiter.MaximumRequestsPerCaller; index++)
+                        {
+                            RunWithRetry(() => client.AuditLaunchTarget(longPath));
+                        }
+                    });
+            }
+
+            SudoletPipeException? error = null;
+            LocalUserFixture.RunAs(
+                LocalUserFixture.LogonToken(user4.UserName, user4.Password, LocalUserFixture.Logon32LogonInteractive),
+                () =>
+                {
+                    try
+                    {
+                        RunWithRetry(() => client.AuditLaunchTarget(longPath));
+                    }
+                    catch (SudoletPipeException exception)
+                    {
+                        error = exception;
+                    }
+                });
+
+            Assert.NotNull(error);
+            Assert.Equal("rate_limited", error!.ErrorCode);
+            LaunchAuditHealth health = server.GetLaunchAuditHealth();
+            Assert.True(health.RateLimitedRequests >= 1);
+        }
+
+        [WindowsIntegrationFact]
+        public void Audit_both_sinks_failing_returns_false_and_counts_failures()
+        {
+            EnsureAuditPrerequisites();
+            using LocalUserFixture user = new LocalUserFixture();
+            string pipeName = NewPipeName();
+            string target = CreateReadableTarget();
+            try
+            {
+                LaunchAuditService auditService = new LaunchAuditService(_ => false, _ => false);
+                using AdminGroupPipeServer server = new AdminGroupPipeServer(pipeName, auditService, new LaunchAuditRateLimiter());
+                server.Start();
+                using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
+
+                bool result = true;
+                LocalUserFixture.RunAs(
+                    LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
+                    () => RunWithRetry(() => result = client.AuditLaunchTarget(target)));
+
+                Assert.False(result);
+                LaunchAuditHealth health = server.GetLaunchAuditHealth();
+                Assert.Equal(1, health.EventLogWriteFailures);
+                Assert.Equal(1, health.AuditFileWriteFailures);
+                Assert.Equal(0, health.AcceptedRecords);
+                Assert.True(health.ServiceIdentityChecks >= 1);
+                Assert.Equal(0, health.ImpersonationLeaks);
+            }
+            finally
+            {
+                DeleteTarget(target);
+            }
+        }
+
+        [WindowsIntegrationFact]
+        public async Task Inspection_runner_timeout_and_shutdown_dispose_safely()
+        {
+            string pipeName = NewPipeName();
+            using NamedPipeServerStream serverPipe = new NamedPipeServerStream(
+                pipeName,
+                PipeDirection.InOut,
+                1,
+                PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous);
+            using NamedPipeClientStream clientPipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            Task connection = serverPipe.WaitForConnectionAsync();
+            clientPipe.Connect(3000);
+            await connection.WaitAsync(TimeSpan.FromSeconds(5));
+
+            using CancellationTokenSource shutdown = new CancellationTokenSource();
+            LaunchTargetInspectionRunner runner = new LaunchTargetInspectionRunner(
+                shutdown.Token,
+                TimeSpan.FromMilliseconds(20),
+                (handle, path, token) =>
+                {
+                    Thread.Sleep(80);
+                    return LaunchTargetInspection.Failure(path, "inspection_failed");
+                });
+            LaunchTargetInspection timeoutResult = await runner.InspectAsync(serverPipe, @"C:\Tools\app.exe");
+            Assert.Equal("timeout", timeoutResult.Error);
+            Assert.Equal(1, runner.AbandonedInspections);
+            await Task.Delay(150);
+            Assert.Equal(0, runner.ActiveInspections);
+
+            using CancellationTokenSource shutdownSecond = new CancellationTokenSource();
+            LaunchTargetInspectionRunner shutdownRunner = new LaunchTargetInspectionRunner(
+                shutdownSecond.Token,
+                TimeSpan.FromSeconds(5),
+                (handle, path, token) =>
+                {
+                    Thread.Sleep(80);
+                    return LaunchTargetInspection.Failure(path, "inspection_failed");
+                });
+            Task<LaunchTargetInspection> pending = shutdownRunner.InspectAsync(serverPipe, @"C:\Tools\app.exe");
+            await Task.Delay(20);
+            shutdownSecond.Cancel();
+            LaunchTargetInspection shutdownResult = await pending;
+            Assert.Equal("service_stopping", shutdownResult.Error);
+            await Task.Delay(150);
+            Assert.Equal(0, shutdownRunner.ActiveInspections);
+        }
+
         private static bool IsClientHealthy(string pipeName)
         {
             using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
@@ -333,6 +516,21 @@ namespace Sudolet.IntegrationTests
         private static string LaunchAuditPath()
         {
             return Path.Combine(Path.GetDirectoryName(EncryptedSettings.SettingsFilePath)!, "launch-audit.jsonl");
+        }
+
+        private static void DeleteFileIfExists(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception)
+            {
+                // Best effort cleanup for a disposable test file.
+            }
         }
 
         private static string CreateReadableTarget()
