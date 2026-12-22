@@ -2,9 +2,62 @@ namespace Sudolet
 {
     using System;
     using System.IO;
-    using System.Text;
+    using System.Threading;
     using Sudolet.Policy;
     using Sudolet.Targeting;
+
+    internal sealed class LaunchAuditResult
+    {
+        public LaunchAuditResult(LaunchAuditRecord record, bool eventLogWritten, bool jsonlWritten)
+        {
+            this.Record = record;
+            this.EventLogWritten = eventLogWritten;
+            this.JsonlWritten = jsonlWritten;
+        }
+
+        public LaunchAuditRecord Record { get; }
+
+        public bool EventLogWritten { get; }
+
+        public bool JsonlWritten { get; }
+
+        public bool Accepted => this.EventLogWritten || this.JsonlWritten;
+    }
+
+    public sealed class LaunchAuditHealth
+    {
+        public LaunchAuditHealth(
+            long acceptedRecords,
+            long eventLogWriteFailures,
+            long auditFileWriteFailures,
+            long rulesLoadFailures,
+            long rateLimitedRequests,
+            long abandonedInspections,
+            int activeInspections)
+        {
+            this.AcceptedRecords = acceptedRecords;
+            this.EventLogWriteFailures = eventLogWriteFailures;
+            this.AuditFileWriteFailures = auditFileWriteFailures;
+            this.RulesLoadFailures = rulesLoadFailures;
+            this.RateLimitedRequests = rateLimitedRequests;
+            this.AbandonedInspections = abandonedInspections;
+            this.ActiveInspections = activeInspections;
+        }
+
+        public long AcceptedRecords { get; }
+
+        public long EventLogWriteFailures { get; }
+
+        public long AuditFileWriteFailures { get; }
+
+        public long RulesLoadFailures { get; }
+
+        public long RateLimitedRequests { get; }
+
+        public long AbandonedInspections { get; }
+
+        public int ActiveInspections { get; }
+    }
 
     /// <summary>
     /// Audit-only shell-launcher target evaluation. File access inspection happens
@@ -13,78 +66,68 @@ namespace Sudolet
     /// </summary>
     internal sealed class LaunchAuditService
     {
-        private const long MaximumAuditFileBytes = 5L * 1024 * 1024;
         private const string AuditFileName = "launch-audit.jsonl";
+        private const int ErrorLogIntervalSeconds = 60;
 
-        private readonly object rulesLock = new object();
+        private readonly Lock rulesGate = new Lock();
+        private readonly Lock errorLogGate = new Lock();
         private UacRuleSet currentRules = UacRuleStore.CreateDefaultRuleSet();
-        private DateTime lastRulesWriteUtc = DateTime.MinValue;
-        private long lastRulesLength = -1;
-        private DateTime lastRulesErrorLogUtc = DateTime.MinValue;
+        private DateTime nextErrorLogUtc = DateTime.MinValue;
+        private long eventLogWriteFailures;
+        private long auditFileWriteFailures;
+        private long rulesLoadFailures;
+        private long acceptedRecords;
 
-        public LaunchAuditService()
-        {
-            this.ReloadRules(force: true, logErrors: true);
-        }
+        public long EventLogWriteFailures => Interlocked.Read(ref this.eventLogWriteFailures);
 
-        public LaunchAuditRecord Audit(LaunchTargetInspection inspection)
+        public long AuditFileWriteFailures => Interlocked.Read(ref this.auditFileWriteFailures);
+
+        public long RulesLoadFailures => Interlocked.Read(ref this.rulesLoadFailures);
+
+        public long AcceptedRecords => Interlocked.Read(ref this.acceptedRecords);
+
+        public LaunchAuditResult Audit(LaunchTargetInspection inspection)
         {
             LaunchTargetInspection effective = inspection ?? LaunchTargetInspection.Failure(null, "inspection_unavailable");
-            UacRuleSet rules = this.GetCurrentRules();
+            UacRuleSet rules = this.LoadRules();
             LaunchAuditRecord record = LaunchTargetAudit.Evaluate(effective, rules, DateTimeOffset.UtcNow);
-            WriteAuditRecord(record);
-            return record;
+            bool eventLogWritten = this.TryWriteEventLog(record);
+            bool jsonlWritten = this.TryWriteAuditFile(record);
+            if (eventLogWritten || jsonlWritten)
+            {
+                Interlocked.Increment(ref this.acceptedRecords);
+            }
+
+            return new LaunchAuditResult(record, eventLogWritten, jsonlWritten);
         }
 
-        private UacRuleSet GetCurrentRules()
+        private UacRuleSet LoadRules()
         {
-            lock (this.rulesLock)
+            lock (this.rulesGate)
             {
-                this.ReloadRules(force: false, logErrors: true);
+                try
+                {
+                    UacRuleLoadResult result = UacRuleStore.Load(UacRuleStore.DefaultRulesPath);
+                    if (result.Succeeded)
+                    {
+                        this.currentRules = result.Rules;
+                        return this.currentRules;
+                    }
+
+                    Interlocked.Increment(ref this.rulesLoadFailures);
+                    this.LogFailureRateLimited("Launch audit rules could not be loaded (" + result.Error + "); keeping the last known-good rules.");
+                }
+                catch (Exception exception)
+                {
+                    Interlocked.Increment(ref this.rulesLoadFailures);
+                    this.LogFailureRateLimited("Launch audit rules reload failed: " + exception.GetType().Name);
+                }
+
                 return this.currentRules;
             }
         }
 
-        private void ReloadRules(bool force, bool logErrors)
-        {
-            try
-            {
-                string path = UacRuleStore.DefaultRulesPath;
-                FileInfo info = new FileInfo(path);
-                bool exists = info.Exists;
-                DateTime writeTime = exists ? info.LastWriteTimeUtc : DateTime.MinValue;
-                long length = exists ? info.Length : -1;
-                if (!force && writeTime == this.lastRulesWriteUtc && length == this.lastRulesLength)
-                {
-                    return;
-                }
-
-                UacRuleLoadResult result = UacRuleStore.Load(path);
-                if (!result.Succeeded)
-                {
-                    if (logErrors && DateTime.UtcNow.Subtract(this.lastRulesErrorLogUtc) >= TimeSpan.FromSeconds(60))
-                    {
-                        this.lastRulesErrorLogUtc = DateTime.UtcNow;
-                        LogError("Launch audit rules could not be loaded (" + result.Error + "); keeping the last known-good rules.");
-                    }
-
-                    return;
-                }
-
-                this.lastRulesWriteUtc = writeTime;
-                this.lastRulesLength = length;
-                this.currentRules = result.Rules;
-            }
-            catch (Exception exception)
-            {
-                if (logErrors)
-                {
-                    LogError("Launch audit rules reload failed: " + exception.GetType().Name);
-                }
-            }
-        }
-
-        private static void WriteAuditRecord(LaunchAuditRecord record)
+        private bool TryWriteEventLog(LaunchAuditRecord record)
         {
             try
             {
@@ -92,59 +135,67 @@ namespace Sudolet
                     LaunchAuditFormatter.ToEventLogSummary(record),
                     EventID.LaunchAuditObserved,
                     System.Diagnostics.EventLogEntryType.Information);
-            }
-            catch (Exception)
-            {
-            }
-
-            try
-            {
-                TryWriteAuditJsonLine(record);
-            }
-            catch (Exception)
-            {
-            }
-        }
-
-        private static bool TryWriteAuditJsonLine(LaunchAuditRecord record)
-        {
-            string line = LaunchAuditFormatter.ToJsonLine(record) + "\n";
-            lock (EncryptedSettings.SyncRoot)
-            {
-                try
-                {
-                    EncryptedSettings.EnsureSecureStorage();
-                }
-                catch (Exception)
-                {
-                    return false;
-                }
-
-                string directory = Path.GetDirectoryName(EncryptedSettings.SettingsFilePath)
-                    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Sudolet");
-                string path = Path.Combine(directory, AuditFileName);
-                FileInfo file = new FileInfo(path);
-                if (file.Exists && file.Length > MaximumAuditFileBytes)
-                {
-                    File.Move(path, path + ".1", true);
-                }
-
-                File.AppendAllText(path, line, new UTF8Encoding(false));
                 return true;
             }
+            catch (Exception exception)
+            {
+                Interlocked.Increment(ref this.eventLogWriteFailures);
+                this.LogFailureRateLimited("Launch audit event log write failed: " + exception.GetType().Name);
+                return false;
+            }
         }
 
-        private static void LogError(string message)
+        private bool TryWriteAuditFile(LaunchAuditRecord record)
         {
             try
             {
+                lock (EncryptedSettings.SyncRoot)
+                {
+                    EncryptedSettings.EnsureSecureStorage();
+                    string directory = Path.GetDirectoryName(EncryptedSettings.SettingsFilePath)
+                        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Sudolet");
+                    string path = Path.Combine(directory, AuditFileName);
+                    LaunchAuditLogFile.AppendLine(path, LaunchAuditFormatter.ToJsonLine(record) + "\n");
+                    return true;
+                }
+            }
+            catch (Exception exception)
+            {
+                Interlocked.Increment(ref this.auditFileWriteFailures);
+                this.LogFailureRateLimited("Launch audit file write failed: " + exception.GetType().Name);
+                return false;
+            }
+        }
+
+        private void LogFailureRateLimited(string message)
+        {
+            lock (this.errorLogGate)
+            {
+                DateTime now = DateTime.UtcNow;
+                if (now < this.nextErrorLogUtc)
+                {
+                    return;
+                }
+
+                this.nextErrorLogUtc = now.AddSeconds(ErrorLogIntervalSeconds);
+            }
+
+            try
+            {
+                string counters = string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "counters eventLog={0} auditFile={1} rules={2}",
+                    this.EventLogWriteFailures,
+                    this.AuditFileWriteFailures,
+                    this.RulesLoadFailures);
                 ApplicationLog.WriteEvent(
-                    message,
+                    message + "; " + counters,
                     EventID.DebugMessage,
                     System.Diagnostics.EventLogEntryType.Warning);
             }
-            catch (Exception)
+            catch (Exception exception)
             {
+                System.Diagnostics.Debug.WriteLine("Launch audit error logging failed: " + exception.GetType().Name);
             }
         }
     }

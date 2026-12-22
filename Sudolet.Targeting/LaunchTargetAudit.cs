@@ -1,11 +1,15 @@
 namespace Sudolet.Targeting
 {
     using System;
+    using System.Collections.Generic;
+    using System.Diagnostics.CodeAnalysis;
+    using System.Globalization;
     using System.IO;
     using System.Text;
     using System.Text.Json;
     using System.Text.Json.Serialization;
     using System.Threading;
+    using Microsoft.Win32.SafeHandles;
     using Sudolet.Policy;
 
     /// <summary>
@@ -36,11 +40,7 @@ namespace Sudolet.Targeting
                 throw new ArgumentException("A normalized target path is required.", nameof(normalizedPath));
             }
 
-            if (identity == null)
-            {
-                throw new ArgumentNullException(nameof(identity));
-            }
-
+            ArgumentNullException.ThrowIfNull(identity);
             return new LaunchTargetInspection(normalizedPath, identity, string.Empty);
         }
 
@@ -57,12 +57,12 @@ namespace Sudolet.Targeting
 
     /// <summary>
     /// Bounded single-handle target inspection. A caller inspecting an untrusted
-    /// client-supplied path must invoke this while impersonating that client.
+    /// client-supplied path must validate and open the file under that client token.
     /// </summary>
     public static class LaunchTargetInspector
     {
         public const int MaximumPathLength = 512;
-        public const long MaximumFileBytes = 512L * 1024 * 1024;
+        public const long MaximumFileBytes = TargetIdentityInspector.MaximumHashedFileBytes;
         public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(5);
 
         public static LaunchTargetInspection InspectFile(string? path)
@@ -72,70 +72,84 @@ namespace Sudolet.Targeting
 
         public static LaunchTargetInspection InspectFile(string? path, TimeSpan timeout)
         {
-            if (timeout <= TimeSpan.Zero || timeout.TotalMilliseconds > int.MaxValue)
+            ValidateTimeout(timeout);
+            if (!TryValidateLaunchPath(path, out string normalized, out string error))
             {
-                throw new ArgumentOutOfRangeException(nameof(timeout));
-            }
-
-            if (!TargetPathValidator.TryNormalize(path, out string normalized, out string error))
-            {
-                return LaunchTargetInspection.Failure(null, "unsupported_path");
-            }
-
-            if (normalized.Length > MaximumPathLength)
-            {
-                return LaunchTargetInspection.Failure(normalized, "unsupported_path");
-            }
-
-            string? root = Path.GetPathRoot(normalized);
-            bool fixedDrive = false;
-            try
-            {
-                fixedDrive = !string.IsNullOrEmpty(root) && new DriveInfo(root).DriveType == DriveType.Fixed;
-            }
-            catch (Exception exception) when (exception is ArgumentException || exception is IOException || exception is UnauthorizedAccessException || exception is NotSupportedException)
-            {
-                fixedDrive = false;
-            }
-
-            if (!fixedDrive)
-            {
-                return LaunchTargetInspection.Failure(normalized, "not_fixed_drive");
-            }
-
-            try
-            {
-                FileInfo info = new FileInfo(normalized);
-                if (!info.Exists)
-                {
-                    return LaunchTargetInspection.Failure(normalized, "not_found");
-                }
-
-                if (info.Length > MaximumFileBytes)
-                {
-                    return LaunchTargetInspection.Failure(normalized, "too_large");
-                }
-            }
-            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is NotSupportedException || exception is ArgumentException)
-            {
-                return LaunchTargetInspection.Failure(normalized, "target_unreadable");
+                return LaunchTargetInspection.Failure(null, error);
             }
 
             using (CancellationTokenSource timeoutSource = new CancellationTokenSource(timeout))
             {
                 bool ok = TargetIdentityInspector.TryInspectFile(normalized, timeoutSource.Token, out TargetIdentityResult? result, out string inspectionError);
-                if (ok && result != null)
-                {
-                    return LaunchTargetInspection.Success(normalized, result);
-                }
-
-                if (timeoutSource.IsCancellationRequested || string.Equals(inspectionError, "target_timeout", StringComparison.Ordinal))
-                {
-                    return LaunchTargetInspection.Failure(normalized, "timeout");
-                }
-
-                return LaunchTargetInspection.Failure(normalized, MapInspectionError(inspectionError));
+                return BuildInspection(normalized, ok, result, inspectionError, timeoutSource.IsCancellationRequested);
             }
+        }
+
+        public static LaunchTargetInspection InspectOpenedFile(string normalizedPath, SafeFileHandle handle, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(normalizedPath) || normalizedPath.Length > MaximumPathLength)
+            {
+                return LaunchTargetInspection.Failure(null, "unsupported_path");
+            }
+
+            bool ok = TargetIdentityInspector.TryInspectOpenedFile(normalizedPath, handle, cancellationToken, out TargetIdentityResult? result, out string inspectionError);
+            return BuildInspection(normalizedPath, ok, result, inspectionError, cancellationToken.IsCancellationRequested);
+        }
+
+        public static bool TryValidateLaunchPath(string? path, out string normalizedPath, out string error)
+        {
+            normalizedPath = string.Empty;
+            error = string.Empty;
+            if (!TargetPathValidator.TryNormalize(path, out string candidate, out _) || candidate.Length > MaximumPathLength)
+            {
+                error = "unsupported_path";
+                return false;
+            }
+
+            if (!IsFixedLocalDrive(candidate))
+            {
+                error = "not_fixed_drive";
+                return false;
+            }
+
+            normalizedPath = candidate;
+            return true;
+        }
+
+        private static void ValidateTimeout(TimeSpan timeout)
+        {
+            if (timeout <= TimeSpan.Zero || timeout.TotalMilliseconds > int.MaxValue)
+            {
+                throw new ArgumentOutOfRangeException(nameof(timeout));
+            }
+        }
+
+        private static bool IsFixedLocalDrive(string normalizedPath)
+        {
+            try
+            {
+                string? root = Path.GetPathRoot(normalizedPath);
+                return !string.IsNullOrEmpty(root) && new DriveInfo(root).DriveType == DriveType.Fixed;
+            }
+            catch (Exception exception) when (exception is ArgumentException || exception is IOException || exception is UnauthorizedAccessException || exception is NotSupportedException)
+            {
+                return false;
+            }
+        }
+
+        private static LaunchTargetInspection BuildInspection(string normalizedPath, bool ok, TargetIdentityResult? result, string error, bool canceled)
+        {
+            if (ok && result != null)
+            {
+                return LaunchTargetInspection.Success(normalizedPath, result);
+            }
+
+            if (canceled || string.Equals(error, "target_timeout", StringComparison.Ordinal))
+            {
+                return LaunchTargetInspection.Failure(normalizedPath, "timeout");
+            }
+
+            return LaunchTargetInspection.Failure(normalizedPath, MapInspectionError(error));
         }
 
         private static string MapInspectionError(string error)
@@ -145,13 +159,23 @@ namespace Sudolet.Targeting
                 return "error";
             }
 
-            return error == "target_too_large" ? "too_large" : error!;
+            if (string.Equals(error, "target_too_large", StringComparison.Ordinal))
+            {
+                return "too_large";
+            }
+
+            return string.Equals(error, "target_timeout", StringComparison.Ordinal) ? "timeout" : error;
         }
     }
 
+    /// <summary>
+    /// Shell-launcher target audit record. Target/canonical paths may contain usernames
+    /// or personal path segments and remain sensitive even in protected storage.
+    /// </summary>
     public sealed class LaunchAuditRecord
     {
         public const string UnknownValue = "unknown";
+        public const int MaximumRecordedPathLength = LaunchTargetInspector.MaximumPathLength;
 
         public string Type { get; set; } = "launch_audit";
 
@@ -167,7 +191,7 @@ namespace Sudolet.Targeting
 
         public string? Sha256 { get; set; }
 
-        public string HashStatus { get; set; } = "unknown";
+        public string HashStatus { get; set; } = UnknownValue;
 
         public string PublisherStatus { get; set; } = UnknownValue;
 
@@ -200,174 +224,377 @@ namespace Sudolet.Targeting
 
     /// <summary>
     /// Formats shell-launcher audit records without arguments, command lines, or
-    /// caller identity. Both sinks receive only the observed target metadata.
+    /// caller identity. Event Log output is a single unambiguous JSON document so
+    /// path/publisher characters cannot forge key=value fields.
     /// </summary>
     public static class LaunchAuditFormatter
     {
         public static string ToJsonLine(LaunchAuditRecord record)
         {
-            if (record == null)
-            {
-                throw new ArgumentNullException(nameof(record));
-            }
-
+            ArgumentNullException.ThrowIfNull(record);
             return JsonSerializer.Serialize(record, LaunchAuditJsonContext.Default.LaunchAuditRecord);
         }
 
         public static string ToEventLogSummary(LaunchAuditRecord record)
         {
-            if (record == null)
-            {
-                throw new ArgumentNullException(nameof(record));
-            }
-
-            return string.Join(
-                " ",
-                "launch_audit=1",
-                "mode=" + Sanitize(record.Mode, 32),
-                "enforced=" + (record.Enforced ? "true" : "false"),
-                "signal=" + Sanitize(record.Signal, 32),
-                "target=\"" + Sanitize(record.TargetPath, 512) + "\"",
-                "canonicalPath=\"" + Sanitize(record.CanonicalPath, 512) + "\"",
-                "sha256=" + Sanitize(record.Sha256 ?? LaunchAuditRecord.UnknownValue, 64),
-                "hashStatus=" + Sanitize(record.HashStatus, 64),
-                "publisherStatus=" + Sanitize(record.PublisherStatus, 32),
-                "publisher=\"" + Sanitize(record.Publisher ?? LaunchAuditRecord.UnknownValue, 256) + "\"",
-                "signerThumbprint=" + Sanitize(record.SignerThumbprint ?? LaunchAuditRecord.UnknownValue, 128),
-                "wouldDecision=" + Sanitize(record.WouldDecision, 32),
-                "outcome=" + Sanitize(record.Outcome, 32),
-                "matchedRule=\"" + Sanitize(record.MatchedRuleId ?? string.Empty, 100) + "\"",
-                "matchedRuleName=\"" + Sanitize(record.MatchedRuleName ?? string.Empty, 160) + "\"",
-                "reason=\"" + Sanitize(record.Reason, 128) + "\"",
-                "inspectionError=\"" + Sanitize(record.InspectionError ?? string.Empty, 64) + "\"");
+            ArgumentNullException.ThrowIfNull(record);
+            return "launch_audit=1 " + ToJsonLine(record);
         }
 
         public static string Sanitize(string? value, int maximumLength)
         {
-            if (string.IsNullOrEmpty(value))
+            if (string.IsNullOrEmpty(value) || maximumLength <= 0)
             {
                 return string.Empty;
             }
 
-            StringBuilder builder = new StringBuilder(Math.Min(value!.Length, maximumLength));
+            int limit = Math.Min(value!.Length, maximumLength);
+            char[] characters = new char[limit];
+            int count = 0;
             foreach (char character in value)
             {
-                bool unsafeCharacter = char.IsControl(character)
-                    || char.GetUnicodeCategory(character) == System.Globalization.UnicodeCategory.Format
-                    || character == '"';
-                builder.Append(unsafeCharacter ? ' ' : character);
-                if (builder.Length >= maximumLength)
+                if (count == limit)
                 {
                     break;
                 }
+
+                bool safe = !char.IsControl(character)
+                    && character != '"'
+                    && CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.Format;
+                characters[count++] = safe ? character : ' ';
             }
 
-            return builder.ToString().Trim();
+            return new string(characters, 0, count).Trim();
         }
     }
 
     /// <summary>
     /// Audit-only bridge from W3 target identity to the existing Sudolet.Policy rules.
-    /// It never returns an enforced decision.
+    /// Failed inspections never feed unverified path/default facts into rule evaluation,
+    /// and every result remains unenforced.
     /// </summary>
     public static class LaunchTargetAudit
     {
+        private static readonly IReadOnlyDictionary<TargetPublisherStatus, string> PublisherStatusNames =
+            new Dictionary<TargetPublisherStatus, string>
+            {
+                [TargetPublisherStatus.Trusted] = "trusted",
+                [TargetPublisherStatus.Unsigned] = "unsigned",
+                [TargetPublisherStatus.InvalidSignature] = "invalid_signature",
+                [TargetPublisherStatus.CatalogSigned] = "catalog_signed",
+                [TargetPublisherStatus.Unavailable] = "unavailable",
+                [TargetPublisherStatus.Ambiguous] = "ambiguous",
+            };
+
         public static LaunchAuditRecord Evaluate(LaunchTargetInspection inspection, UacRuleSet ruleSet, DateTimeOffset observedAtUtc)
         {
-            if (inspection == null)
+            ArgumentNullException.ThrowIfNull(inspection);
+            ArgumentNullException.ThrowIfNull(ruleSet);
+            if (!inspection.Succeeded || inspection.Identity == null)
             {
-                throw new ArgumentNullException(nameof(inspection));
+                return CreateFailedInspectionRecord(inspection, ruleSet, observedAtUtc);
             }
 
-            if (ruleSet == null)
+            return EvaluateVerified(inspection.Identity, inspection.NormalizedPath, ruleSet, observedAtUtc);
+        }
+
+        private static LaunchAuditRecord CreateFailedInspectionRecord(LaunchTargetInspection inspection, UacRuleSet ruleSet, DateTimeOffset observedAtUtc)
+        {
+            string hashStatus = BoundText(inspection.Error, 64);
+            return new LaunchAuditRecord
             {
-                throw new ArgumentNullException(nameof(ruleSet));
-            }
+                ObservedAtUtc = observedAtUtc,
+                TargetPath = BoundPathOrUnknown(inspection.NormalizedPath),
+                CanonicalPath = LaunchAuditRecord.UnknownValue,
+                HashStatus = hashStatus.Length == 0 ? LaunchAuditRecord.UnknownValue : hashStatus,
+                PublisherStatus = LaunchAuditRecord.UnknownValue,
+                Mode = ruleSet.Mode == UacControlMode.Off ? "off" : "audit",
+                Enforced = false,
+                WouldDecision = LaunchAuditRecord.UnknownValue,
+                Outcome = LaunchAuditRecord.UnknownValue,
+                Reason = "inspection_failed",
+                InspectionError = hashStatus.Length == 0 ? LaunchAuditRecord.UnknownValue : hashStatus,
+            };
+        }
 
-            string normalizedPath = (inspection.NormalizedPath ?? string.Empty).Trim();
-            TargetIdentityResult? identity = inspection.Identity;
-            string? canonicalPath = identity != null && !string.IsNullOrWhiteSpace(identity.CanonicalPath)
-                ? identity.CanonicalPath
-                : null;
-            bool trustedPublisher = identity != null && identity.PublisherStatus == TargetPublisherStatus.Trusted;
-            string? publisher = trustedPublisher && !string.IsNullOrWhiteSpace(identity!.Publisher)
-                ? identity.Publisher
-                : null;
-            string? signerThumbprint = trustedPublisher && !string.IsNullOrWhiteSpace(identity!.SignerThumbprint)
-                ? identity.SignerThumbprint
-                : null;
-
+        private static LaunchAuditRecord EvaluateVerified(TargetIdentityResult identity, string? normalizedPath, UacRuleSet ruleSet, DateTimeOffset observedAtUtc)
+        {
+            bool trustedPublisher = identity.PublisherStatus == TargetPublisherStatus.Trusted;
+            string? publisher = trustedPublisher ? BoundText(identity.Publisher, 256) : null;
+            string? signerThumbprint = trustedPublisher ? BoundText(identity.SignerThumbprint, 128) : null;
+            string factsPath = string.IsNullOrWhiteSpace(identity.CanonicalPath)
+                ? (normalizedPath ?? string.Empty)
+                : identity.CanonicalPath;
             UacRequestFacts facts = new UacRequestFacts
             {
-                TargetPath = canonicalPath ?? normalizedPath,
+                TargetPath = factsPath,
                 CommandLine = string.Empty,
-                Sha256 = identity?.Sha256,
+                Sha256 = identity.Sha256,
                 Publisher = publisher,
                 SignerThumbprint = signerThumbprint,
                 ObservedAtUtc = observedAtUtc,
             };
-
             UacRuleEvaluation evaluation = UacRuleEvaluator.Evaluate(ruleSet, facts);
-            bool rulesOff = string.Equals(evaluation.Mode, "off", StringComparison.Ordinal);
-            string inspectionError = inspection.Succeeded
-                ? string.Empty
-                : (string.IsNullOrWhiteSpace(inspection.Error) ? LaunchAuditRecord.UnknownValue : inspection.Error);
+            string reason = evaluation.MatchedRuleId == null ? "no_rule_matched" : "rule_matched";
+            if (string.Equals(evaluation.Mode, "off", StringComparison.Ordinal))
+            {
+                reason = "rules_mode_off";
+            }
 
             return new LaunchAuditRecord
             {
                 ObservedAtUtc = observedAtUtc,
-                TargetPath = normalizedPath.Length == 0 ? LaunchAuditRecord.UnknownValue : normalizedPath,
-                CanonicalPath = canonicalPath ?? LaunchAuditRecord.UnknownValue,
-                Sha256 = identity?.Sha256,
-                HashStatus = inspection.Succeeded ? "ok" : (inspectionError.Length == 0 ? LaunchAuditRecord.UnknownValue : inspectionError),
-                PublisherStatus = identity != null ? PublisherStatusText(identity.PublisherStatus) : LaunchAuditRecord.UnknownValue,
-                Publisher = publisher,
-                SignerThumbprint = signerThumbprint,
+                TargetPath = BoundPathOrUnknown(normalizedPath),
+                CanonicalPath = BoundPathOrUnknown(identity.CanonicalPath),
+                Sha256 = string.IsNullOrWhiteSpace(identity.Sha256) ? null : identity.Sha256,
+                HashStatus = "ok",
+                PublisherStatus = PublisherStatusText(identity.PublisherStatus),
+                Publisher = EmptyToNull(publisher),
+                SignerThumbprint = EmptyToNull(signerThumbprint),
                 Mode = evaluation.Mode,
                 Enforced = false,
                 WouldDecision = DecisionText(evaluation.Decision),
                 Outcome = LaunchAuditRecord.UnknownValue,
-                MatchedRuleId = evaluation.MatchedRuleId,
-                MatchedRuleName = evaluation.MatchedRuleName,
-                Reason = rulesOff ? "rules_mode_off" : (evaluation.MatchedRuleId == null ? "no_rule_matched" : "rule_matched"),
-                InspectionError = inspection.Succeeded ? null : inspectionError,
+                MatchedRuleId = EmptyToNull(BoundText(evaluation.MatchedRuleId, 100)),
+                MatchedRuleName = EmptyToNull(BoundText(evaluation.MatchedRuleName, 160)),
+                Reason = reason,
+                InspectionError = null,
             };
         }
 
         private static string PublisherStatusText(TargetPublisherStatus status)
         {
-            switch (status)
-            {
-                case TargetPublisherStatus.Trusted:
-                    return "trusted";
-                case TargetPublisherStatus.Unsigned:
-                    return "unsigned";
-                case TargetPublisherStatus.InvalidSignature:
-                    return "invalid_signature";
-                case TargetPublisherStatus.CatalogSigned:
-                    return "catalog_signed";
-                case TargetPublisherStatus.Unavailable:
-                    return "unavailable";
-                case TargetPublisherStatus.Ambiguous:
-                    return "ambiguous";
-                case TargetPublisherStatus.Unknown:
-                default:
-                    return LaunchAuditRecord.UnknownValue;
-            }
+            return PublisherStatusNames.TryGetValue(status, out string? name) ? name : LaunchAuditRecord.UnknownValue;
         }
 
         private static string DecisionText(UacRuleAction decision)
         {
-            switch (decision)
+            if (decision == UacRuleAction.Allow)
             {
-                case UacRuleAction.Allow:
-                    return "allow";
-                case UacRuleAction.Deny:
-                    return "deny";
-                case UacRuleAction.Prompt:
-                default:
-                    return "prompt";
+                return "allow";
             }
+
+            return decision == UacRuleAction.Deny ? "deny" : "prompt";
+        }
+
+        private static string BoundPathOrUnknown(string? value)
+        {
+            string sanitized = BoundText(value, LaunchAuditRecord.MaximumRecordedPathLength);
+            return sanitized.Length == 0 ? LaunchAuditRecord.UnknownValue : sanitized;
+        }
+
+        private static string BoundText(string? value, int maximumLength)
+        {
+            return LaunchAuditFormatter.Sanitize(value, maximumLength);
+        }
+
+        private static string? EmptyToNull(string? value)
+        {
+            return string.IsNullOrEmpty(value) ? null : value;
+        }
+    }
+
+    /// <summary>
+    /// Fixed-window in-memory rate limiter for launch audit requests. Caller keys may
+    /// be SIDs and are never written to audit records or logs.
+    /// </summary>
+    public sealed class LaunchAuditRateLimiter
+    {
+        public const int MaximumRequestsPerCaller = 10;
+        public const int MaximumRequestsGlobal = 30;
+        public const int MaximumTrackedCallers = 256;
+        public static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
+
+        private readonly Lock gate = new Lock();
+        private readonly Func<DateTimeOffset> utcNow;
+        private readonly int maximumRequestsPerCaller;
+        private readonly int maximumRequestsGlobal;
+        private readonly int maximumTrackedCallers;
+        private readonly Dictionary<string, CallerWindow> callers = new Dictionary<string, CallerWindow>(StringComparer.Ordinal);
+        private DateTimeOffset globalWindowStart = DateTimeOffset.MinValue;
+        private int globalCount;
+        private long rejected;
+
+        public LaunchAuditRateLimiter(
+            Func<DateTimeOffset>? utcNow = null,
+            int maximumRequestsPerCaller = MaximumRequestsPerCaller,
+            int maximumRequestsGlobal = MaximumRequestsGlobal,
+            int maximumTrackedCallers = MaximumTrackedCallers)
+        {
+            if (maximumRequestsPerCaller <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maximumRequestsPerCaller));
+            }
+
+            if (maximumRequestsGlobal <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maximumRequestsGlobal));
+            }
+
+            if (maximumTrackedCallers <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maximumTrackedCallers));
+            }
+
+            this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+            this.maximumRequestsPerCaller = maximumRequestsPerCaller;
+            this.maximumRequestsGlobal = maximumRequestsGlobal;
+            this.maximumTrackedCallers = maximumTrackedCallers;
+        }
+
+        public long RejectedCount => Interlocked.Read(ref this.rejected);
+
+        public bool TryAcquire(string callerKey)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(callerKey);
+            DateTimeOffset now = this.utcNow();
+            lock (this.gate)
+            {
+                this.PruneExpired(now);
+                if ((now - this.globalWindowStart) >= Window)
+                {
+                    this.globalWindowStart = now;
+                    this.globalCount = 0;
+                }
+
+                if (this.globalCount >= this.maximumRequestsGlobal)
+                {
+                    Interlocked.Increment(ref this.rejected);
+                    return false;
+                }
+
+                if (!this.TryGetCallerWindow(callerKey, now, out CallerWindow? window))
+                {
+                    Interlocked.Increment(ref this.rejected);
+                    return false;
+                }
+
+                if (window.Count >= this.maximumRequestsPerCaller)
+                {
+                    Interlocked.Increment(ref this.rejected);
+                    return false;
+                }
+
+                window.Count++;
+                this.globalCount++;
+                return true;
+            }
+        }
+
+        private bool TryGetCallerWindow(string callerKey, DateTimeOffset now, [NotNullWhen(true)] out CallerWindow? window)
+        {
+            if (this.callers.TryGetValue(callerKey, out window) && (now - window.Start) < Window)
+            {
+                return true;
+            }
+
+            if (this.callers.Count >= this.maximumTrackedCallers && !this.callers.ContainsKey(callerKey))
+            {
+                window = null;
+                return false;
+            }
+
+            window = new CallerWindow(now);
+            this.callers[callerKey] = window;
+            return true;
+        }
+
+        private void PruneExpired(DateTimeOffset now)
+        {
+            List<string>? expired = null;
+            foreach (KeyValuePair<string, CallerWindow> entry in this.callers)
+            {
+                if ((now - entry.Value.Start) >= Window)
+                {
+                    expired ??= new List<string>();
+                    expired.Add(entry.Key);
+                }
+            }
+
+            if (expired != null)
+            {
+                foreach (string key in expired)
+                {
+                    this.callers.Remove(key);
+                }
+            }
+        }
+
+        private sealed class CallerWindow
+        {
+            public CallerWindow(DateTimeOffset start)
+            {
+                this.Start = start;
+            }
+
+            public DateTimeOffset Start { get; }
+
+            public int Count { get; set; }
+        }
+    }
+
+    /// <summary>
+    /// Bounded append-only audit file rotation. Keeps the active file plus up to
+    /// five backups, each capped at the configured size.
+    /// </summary>
+    public static class LaunchAuditLogFile
+    {
+        public const long MaximumFileBytes = 5L * 1024 * 1024;
+        public const int MaximumBackups = 5;
+
+        public static void AppendLine(string path, string line)
+        {
+            AppendLine(path, line, MaximumFileBytes, MaximumBackups);
+        }
+
+        public static void AppendLine(string path, string line, long maximumBytes, int maximumBackups)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(path);
+            if (maximumBytes <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maximumBytes));
+            }
+
+            if (maximumBackups < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maximumBackups));
+            }
+
+            RotateIfNeeded(path, maximumBytes, maximumBackups);
+            File.AppendAllText(path, line, new UTF8Encoding(false));
+        }
+
+        private static void RotateIfNeeded(string path, long maximumBytes, int maximumBackups)
+        {
+            FileInfo file = new FileInfo(path);
+            if (!file.Exists || file.Length <= maximumBytes)
+            {
+                return;
+            }
+
+            if (maximumBackups == 0)
+            {
+                File.Delete(path);
+                return;
+            }
+
+            string oldest = path + "." + maximumBackups.ToString(CultureInfo.InvariantCulture);
+            if (File.Exists(oldest))
+            {
+                File.Delete(oldest);
+            }
+
+            for (int index = maximumBackups - 1; index >= 1; index--)
+            {
+                string from = path + "." + index.ToString(CultureInfo.InvariantCulture);
+                string to = path + "." + (index + 1).ToString(CultureInfo.InvariantCulture);
+                if (File.Exists(from))
+                {
+                    File.Move(from, to, true);
+                }
+            }
+
+            File.Move(path, path + ".1", true);
         }
     }
 }

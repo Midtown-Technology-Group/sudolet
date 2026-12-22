@@ -85,6 +85,8 @@ namespace Sudolet
         private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
         private readonly AdminGroupManipulator manipulator = new AdminGroupManipulator();
         private readonly LaunchAuditService launchAuditService = new LaunchAuditService();
+        private readonly LaunchAuditRateLimiter launchRateLimiter = new LaunchAuditRateLimiter();
+        private readonly LaunchTargetInspectionRunner launchRunner;
         private readonly ConcurrentDictionary<int, Task> handlers = new ConcurrentDictionary<int, Task>();
         private Task acceptLoop;
         private int nextHandlerId;
@@ -107,6 +109,7 @@ namespace Sudolet
             }
 
             this.pipeName = pipeName;
+            this.launchRunner = new LaunchTargetInspectionRunner(this.cancellation.Token);
         }
 
         public void Start()
@@ -178,6 +181,18 @@ namespace Sudolet
         public void Dispose()
         {
             this.Stop();
+        }
+
+        public LaunchAuditHealth GetLaunchAuditHealth()
+        {
+            return new LaunchAuditHealth(
+                this.launchAuditService.AcceptedRecords,
+                this.launchAuditService.EventLogWriteFailures,
+                this.launchAuditService.AuditFileWriteFailures,
+                this.launchAuditService.RulesLoadFailures,
+                this.launchRateLimiter.RejectedCount,
+                this.launchRunner.AbandonedInspections,
+                this.launchRunner.ActiveInspections);
         }
 
         private NamedPipeServerStream CreatePipe(bool firstInstance)
@@ -365,94 +380,160 @@ namespace Sudolet
         {
             using (pipe)
             {
-                PipeResponse response = new PipeResponse();
-                int clientProcessId = 0;
-                try
-                {
-                    using (CancellationTokenSource timeout = new CancellationTokenSource(RequestTimeoutMilliseconds))
-                    {
-                        string line = await ReadBoundedLineAsync(pipe, MaxRequestBytes, timeout.Token).ConfigureAwait(false);
-                        PipeRequest request = JsonSerializer.Deserialize(line, PipeJsonContext.Default.PipeRequest);
-                        if (request == null
-                            || request.V != 1
-                            || string.IsNullOrWhiteSpace(request.Method)
-                            || (string.Equals(request.Method, "AuditLaunchTarget", StringComparison.Ordinal) && string.IsNullOrWhiteSpace(request.TargetPath)))
-                        {
-                            response.ErrorCode = "invalid_request";
-                        }
-                        else
-                        {
-                            if (!TryCaptureClientProcessId(pipe, out clientProcessId))
-                            {
-                                response.ErrorCode = "untrusted_client";
-                            }
-                            else
-                            {
-                                UserIdentitySnapshot snapshot = CaptureClientIdentity(pipe, request, out LaunchTargetInspection launchInspection);
-                                if (snapshot == null)
-                                {
-                                    response.ErrorCode = "untrusted_client";
-                                }
-                                else if (!snapshot.IsInteractive || snapshot.IsRemoteInteractive)
-                                {
-                                    response.ErrorCode = "interactive_local_logon_required";
-                                }
-                                else if (snapshot.IsRestricted)
-                                {
-                                    response.ErrorCode = "restricted_token";
-                                }
-                                else
-                                {
-                                    this.Dispatch(request, snapshot, launchInspection, response);
-                                    response.Ok = true;
-                                }
-                            }
-                        }
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    response.ErrorCode = "request_timeout";
-                }
-                catch (JsonException)
-                {
-                    response.ErrorCode = "invalid_request";
-                }
-                catch (SudoletPipeException exception)
-                {
-                    response.ErrorCode = exception.ErrorCode;
-                }
-                catch (InvalidDataException exception)
-                {
-                    response.ErrorCode = exception.Message;
-                }
-                catch (Exception exception)
-                {
-                    response.ErrorCode = "internal_error";
-                    ApplicationLog.WriteEvent(
-                        string.Format("Admin pipe handler failed: {0}: {1}", exception.GetType().Name, exception.Message),
-                        EventID.DebugMessage,
-                        EventLogEntryType.Error);
-                }
-
-                try
-                {
-                    byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(response, PipeJsonContext.Default.PipeResponse) + "\n");
-                    using (CancellationTokenSource timeout = new CancellationTokenSource(RequestTimeoutMilliseconds))
-                    {
-                        await pipe.WriteAsync(payload.AsMemory(0, payload.Length), timeout.Token).ConfigureAwait(false);
-                        await pipe.FlushAsync(timeout.Token).ConfigureAwait(false);
-                    }
-                }
-                catch (Exception)
-                {
-                }
+                PipeResponse response = await this.ProcessClientAsync(pipe).ConfigureAwait(false);
+                await WriteResponseAsync(pipe, response).ConfigureAwait(false);
             }
         }
 
-        private static UserIdentitySnapshot CaptureClientIdentity(NamedPipeServerStream pipe, PipeRequest request, out LaunchTargetInspection launchInspection)
+        private async Task<PipeResponse> ProcessClientAsync(NamedPipeServerStream pipe)
         {
-            launchInspection = null;
+            PipeResponse response = new PipeResponse();
+            try
+            {
+                string line;
+                using (CancellationTokenSource timeout = new CancellationTokenSource(RequestTimeoutMilliseconds))
+                {
+                    line = await ReadBoundedLineAsync(pipe, MaxRequestBytes, timeout.Token).ConfigureAwait(false);
+                }
+
+                PipeRequest request = JsonSerializer.Deserialize(line, PipeJsonContext.Default.PipeRequest);
+                await this.DispatchClientRequestAsync(pipe, request, response).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                response.ErrorCode = "request_timeout";
+            }
+            catch (JsonException)
+            {
+                response.ErrorCode = "invalid_request";
+            }
+            catch (SudoletPipeException exception)
+            {
+                response.ErrorCode = exception.ErrorCode;
+            }
+            catch (InvalidDataException exception)
+            {
+                response.ErrorCode = exception.Message;
+            }
+            catch (Exception exception)
+            {
+                response.ErrorCode = "internal_error";
+                ApplicationLog.WriteEvent(
+                    string.Format("Admin pipe handler failed: {0}: {1}", exception.GetType().Name, exception.Message),
+                    EventID.DebugMessage,
+                    EventLogEntryType.Error);
+            }
+
+            return response;
+        }
+
+        private static async Task WriteResponseAsync(NamedPipeServerStream pipe, PipeResponse response)
+        {
+            try
+            {
+                byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(response, PipeJsonContext.Default.PipeResponse) + "\n");
+                using (CancellationTokenSource timeout = new CancellationTokenSource(RequestTimeoutMilliseconds))
+                {
+                    await pipe.WriteAsync(payload.AsMemory(0, payload.Length), timeout.Token).ConfigureAwait(false);
+                    await pipe.FlushAsync(timeout.Token).ConfigureAwait(false);
+                }
+            }
+            catch (Exception exception)
+            {
+                System.Diagnostics.Debug.WriteLine("Admin pipe response write failed: " + exception.GetType().Name);
+            }
+        }
+
+        private async Task DispatchClientRequestAsync(NamedPipeServerStream pipe, PipeRequest request, PipeResponse response)
+        {
+            if (!IsValidRequest(request))
+            {
+                response.ErrorCode = "invalid_request";
+                return;
+            }
+
+            if (!TryCaptureClientProcessId(pipe, out _))
+            {
+                response.ErrorCode = "untrusted_client";
+                return;
+            }
+
+            UserIdentitySnapshot snapshot = CaptureClientIdentity(pipe);
+            if (snapshot == null)
+            {
+                response.ErrorCode = "untrusted_client";
+                return;
+            }
+
+            string identityError = GetIdentityError(snapshot);
+            if (identityError.Length > 0)
+            {
+                response.ErrorCode = identityError;
+                return;
+            }
+
+            if (string.Equals(request.Method, "AuditLaunchTarget", StringComparison.Ordinal))
+            {
+                await this.AuditLaunchTargetAsync(pipe, request, snapshot, response).ConfigureAwait(false);
+                return;
+            }
+
+            this.Dispatch(request, snapshot, response);
+            response.Ok = true;
+        }
+
+        private static bool IsValidRequest(PipeRequest request)
+        {
+            if (request == null || request.V != 1 || string.IsNullOrWhiteSpace(request.Method))
+            {
+                return false;
+            }
+
+            return !string.Equals(request.Method, "AuditLaunchTarget", StringComparison.Ordinal)
+                || !string.IsNullOrWhiteSpace(request.TargetPath);
+        }
+
+        private static string GetIdentityError(UserIdentitySnapshot snapshot)
+        {
+            if (!snapshot.IsInteractive || snapshot.IsRemoteInteractive)
+            {
+                return "interactive_local_logon_required";
+            }
+
+            return snapshot.IsRestricted ? "restricted_token" : string.Empty;
+        }
+
+        private async Task AuditLaunchTargetAsync(NamedPipeServerStream pipe, PipeRequest request, UserIdentitySnapshot snapshot, PipeResponse response)
+        {
+            if (!this.manipulator.UserIsAuthorizedLocally(snapshot))
+            {
+                response.ErrorCode = "not_authorized";
+                return;
+            }
+
+            if (!this.launchRateLimiter.TryAcquire(snapshot.UserSid.Value))
+            {
+                response.ErrorCode = "rate_limited";
+                return;
+            }
+
+            LaunchTargetInspection inspection;
+            if (LaunchTargetInspector.TryValidateLaunchPath(request.TargetPath, out string normalizedPath, out string validationError))
+            {
+                inspection = await this.launchRunner.InspectAsync(pipe, normalizedPath).ConfigureAwait(false);
+            }
+            else
+            {
+                inspection = LaunchTargetInspection.Failure(null, validationError);
+            }
+
+            LaunchAuditResult result = this.launchAuditService.Audit(inspection);
+            response.Result = result.Accepted;
+            response.Ok = true;
+        }
+
+        private static UserIdentitySnapshot CaptureClientIdentity(NamedPipeServerStream pipe)
+        {
             bool impersonating = false;
             try
             {
@@ -464,25 +545,7 @@ namespace Sudolet
                 impersonating = true;
                 using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
                 {
-                    UserIdentitySnapshot snapshot = UserIdentitySnapshot.Capture(identity);
-                    if (snapshot != null
-                        && snapshot.IsInteractive
-                        && !snapshot.IsRemoteInteractive
-                        && !snapshot.IsRestricted
-                        && string.Equals(request.Method, "AuditLaunchTarget", StringComparison.Ordinal))
-                    {
-                        // File access must be checked against the captured caller token, never SYSTEM.
-                        try
-                        {
-                            launchInspection = LaunchTargetInspector.InspectFile(request.TargetPath);
-                        }
-                        catch (Exception)
-                        {
-                            launchInspection = LaunchTargetInspection.Failure(null, "inspection_failed");
-                        }
-                    }
-
-                    return snapshot;
+                    return UserIdentitySnapshot.Capture(identity);
                 }
             }
             catch (Exception)
@@ -498,7 +561,7 @@ namespace Sudolet
             }
         }
 
-        private void Dispatch(PipeRequest request, UserIdentitySnapshot identity, LaunchTargetInspection launchInspection, PipeResponse response)
+        private void Dispatch(PipeRequest request, UserIdentitySnapshot identity, PipeResponse response)
         {
             switch (request.Method)
             {
@@ -519,10 +582,6 @@ namespace Sudolet
                     break;
                 case "UserIsAuthorizedLocally":
                     response.Result = this.manipulator.UserIsAuthorizedLocally(identity);
-                    break;
-                case "AuditLaunchTarget":
-                    this.launchAuditService.Audit(launchInspection ?? LaunchTargetInspection.Failure(null, "inspection_unavailable"));
-                    response.Result = true;
                     break;
                 default:
                     throw new SudoletPipeException("unknown_method");

@@ -68,11 +68,16 @@ namespace Sudolet.Targeting
 
         public PublisherVerificationResult VerifyPublisher(SafeFileHandle handle, string canonicalPath, string sha256)
         {
-            int result = VerifyFileSignature(canonicalPath);
+            int result = VerifyFileSignature(handle);
             if (result == 0)
             {
                 try
                 {
+                    // shortcut: trust is evaluated on the retained handle, but signer metadata
+                    // extraction still reopens the handle-derived canonical path. The handle is
+                    // held read-share for the whole inspection, and verification runs after
+                    // impersonation revert as SYSTEM (machine trust), never with caller trust stores.
+                    // Upgrade to handle/state-data cert extraction if Windows provides a reviewable path.
 #pragma warning disable SYSLIB0057 // Win32 signed-PE certificate extraction; no portable replacement exists for CreateFromSignedFile.
                     using X509Certificate certificate = X509Certificate.CreateFromSignedFile(canonicalPath);
 #pragma warning restore SYSLIB0057
@@ -104,7 +109,7 @@ namespace Sudolet.Targeting
             return new PublisherVerificationResult(TargetPublisherStatus.InvalidSignature, error: "invalid_signature");
         }
 
-        private static int VerifyFileSignature(string canonicalPath)
+        private static int VerifyFileSignature(SafeFileHandle handle)
         {
             IntPtr fileInfoPtr = IntPtr.Zero;
             IntPtr trustDataPtr = IntPtr.Zero;
@@ -113,8 +118,8 @@ namespace Sudolet.Targeting
                 WinTrustFileInfo fileInfo = new WinTrustFileInfo
                 {
                     cbStruct = (uint)Marshal.SizeOf<WinTrustFileInfo>(),
-                    pcwszFilePath = canonicalPath,
-                    hFile = IntPtr.Zero,
+                    pcwszFilePath = string.Empty,
+                    hFile = handle.DangerousGetHandle(),
                     pgKnownSubject = IntPtr.Zero,
                 };
                 fileInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<WinTrustFileInfo>());

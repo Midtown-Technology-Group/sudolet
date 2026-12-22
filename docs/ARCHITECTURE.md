@@ -89,13 +89,31 @@ the user must click Launch. The UI passes the main window handle to
 verbs for `.exe`, `.msi`, `.bat`, and `.cmd` (and unregisters with `-Uninstall`)
 until the MSI owns this. The launcher runs in the unprivileged UI process.
 Before requesting the grant, the UI sends the target path to the service's
-`AuditLaunchTarget` pipe method. The service opens the target under the captured
-caller impersonation, resolves one handle's canonical path, SHA-256, and
-Authenticode publisher/thumbprint, reverts impersonation, then evaluates the
-existing `Sudolet.Policy` rules and writes an audit-only record (Event ID 204
-plus protected `launch-audit.jsonl`). Inspection is bounded (512 characters,
-512 MB, 5 s timeout) and missing/degraded evidence stays unknown. Rules remain
-`enforced=false`, and native Windows UAC is unchanged.
+`AuditLaunchTarget` pipe method. Audit is best-effort: a failed audit request
+never blocks grant or launch. The service validates the captured interactive
+local caller and local authorization policy before any file inspection or audit
+write, then applies in-memory rate limits (10 requests/minute per caller SID,
+30/minute global, 256 tracked callers; SID keys are never logged). Inspection
+runs on a bounded worker pool (4 concurrent, 5 s timeout): the worker duplicates
+the client pipe handle, impersonates the caller only to validate and open the
+target (respecting caller file ACLs), reverts fail-fast, then hashes and verifies
+the retained handle as SYSTEM. The actual opened handle is checked against the
+512 MB limit before hashing, paths are capped at 512 characters, and
+missing/degraded evidence stays `unknown`. Failed inspections are not passed to
+policy evaluation (`wouldDecision=unknown`, `reason=inspection_failed`).
+WinVerifyTrust runs handle-based on the retained handle after revert; signer
+certificate metadata extraction still reads the handle-derived canonical path as
+SYSTEM (documented residual limitation below). Successful inspections evaluate
+the existing `Sudolet.Policy` rules by canonical path, SHA-256, and trusted
+publisher/thumbprint with `enforced=false`; native Windows UAC is unchanged.
+Audit records are written as Event ID 204 (`launch_audit=1` plus compact JSON)
+and to protected `%ProgramData%\Sudolet\launch-audit.jsonl` (active file plus up
+to five 5 MB backups). Write failures are counted and logged at most once per
+minute; the pipe returns `Result=false` if neither sink accepted the record.
+Target/canonical paths may contain usernames or personal path segments, so audit
+log access is sensitive. Uncancelable OS calls (file open/WinVerifyTrust) may
+outlive the timeout on a bounded worker, but impersonation is always reverted in
+`finally` (fail-fast on failure) and service stop cancels queued work.
 
 Important limitation: adding the user to Administrators does not change the
 current logon token, so `runas` still raises a Windows UAC credential prompt.
@@ -152,6 +170,15 @@ a service-created elevated token is the longer-term design (Milestone 4).
   shell-verb registration, and service-side audit-only target inspection/policy
   logging. Policy enforcement is still not implemented (Milestone 4); publisher
   inspection is audit metadata only and does not authorize a target.
+- Launcher audit residual limitations: trust is verified on the retained handle,
+  but signer certificate metadata extraction still reopens the handle-derived
+  canonical path as SYSTEM, so metadata is not strictly handle-only. File open
+  and WinVerifyTrust calls cannot be force-cancelled; the 5 s timeout bounds pipe
+  handling, and the four-worker cap bounds stuck calls. Windows integration tests
+  for authorization denial, caller-token access, concurrency/rate limiting, and
+  protected JSONL writes live in `Sudolet.IntegrationTests` and require the
+  Windows runner/VM matrix; Linux runs skip them. Invalid-signature and
+  catalog-signed publisher fixtures remain unverified.
 - UAC audit mode (`Service/Uac`, `Sudolet.Uac`, `Sudolet.Policy`) is opt-in
   (`UAC Audit Enabled=1`, default off pending real VM capture fixture), observes
   Appinfo-verified Microsoft-Windows-LUA ETW event 15028 read-only, and evaluates

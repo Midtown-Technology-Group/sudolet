@@ -20,7 +20,9 @@ source.
 - The UI runs as the invoking standard user and has no elevated code paths.
 - The service runs as `LocalSystem`; it exposes admin-group methods and an
   audit-only target-inspection method over the local named pipe
-  `Sudolet.AdminGroup`.
+  `Sudolet.AdminGroup`. `AuditLaunchTarget` checks the captured interactive
+  local caller and local authorization policy before inspection or audit writes,
+  and applies per-caller/global in-memory rate limits (SID keys are not logged).
 - The pipe is restricted to interactive local logons (remote-interactive
   `S-1-5-14` tokens are rejected). The remote UI/TCP feature from Make Me Admin
   has been removed.
@@ -50,8 +52,19 @@ source.
 - The `--run` launcher validates local targets, rejects unsafe batch arguments
   and environment-derived `cmd`/`msiexec` paths, shows the full resolved command,
   and launches through `ShellExecuteEx("runas")` owned by the main window. The
-  service performs bounded audit-only target inspection (canonical path, SHA-256,
-  publisher/thumbprint) under captured caller impersonation and logs policy
-  decisions with `enforced=false`; policy enforcement is still pending.
+  service performs bounded audit-only target inspection: it opens the target
+  under captured caller impersonation on a bounded worker, reverts fail-fast,
+  enforces the 512 MB limit on the opened handle, hashes and runs handle-based
+  WinVerifyTrust on the retained handle as SYSTEM, and logs policy decisions with
+  `enforced=false`. Failed inspections are recorded as unknown without policy
+  evaluation; audit is best-effort and never blocks grant/launch. Policy
+  enforcement is still pending. Residual limitation: signer certificate metadata
+  extraction still reopens the handle-derived canonical path as SYSTEM, and
+  uncancelable OS open/WinVerifyTrust calls can outlive the 5 s timeout while
+  remaining bounded by the four-worker cap and finally-revert behavior.
+- Target paths, canonical paths, and audit records can contain usernames or
+  personal path segments and are sensitive even behind the protected storage ACL.
+  Launch audit Event Log output uses a single JSON document to avoid ambiguous
+  key=value injection; raw command lines and caller identity are not recorded.
 - The service event log and syslog forwarding may include usernames and request
   reasons; treat log access as sensitive.

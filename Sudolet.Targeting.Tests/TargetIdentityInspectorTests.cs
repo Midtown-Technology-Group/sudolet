@@ -253,6 +253,96 @@ namespace Sudolet.Targeting.Tests
         }
 
         [Fact]
+        public void Already_canceled_opener_reports_timeout_through_outer_guard()
+        {
+            FakePlatform platform = new FakePlatform(@"C:\Canonical\tool.exe", "00112233:1", new PublisherVerificationResult(TargetPublisherStatus.Trusted));
+            using CancellationTokenSource cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            bool ok = TargetIdentityInspector.TryInspectNormalizedPath(
+                @"C:\Tools\app.exe",
+                _ => throw new OperationCanceledException(cancellation.Token),
+                platform,
+                out TargetIdentityResult? result,
+                out string error,
+                cancellation.Token);
+
+            Assert.False(ok);
+            Assert.Null(result);
+            Assert.Equal("target_timeout", error);
+        }
+
+        [Fact]
+        public void Rejects_handle_larger_than_512_mb_after_opening()
+        {
+            string path = CreateTempFile("sudolet-large");
+            try
+            {
+                using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Write))
+                {
+                    stream.SetLength(TargetIdentityInspector.MaximumHashedFileBytes + 1);
+                }
+
+                FakePlatform platform = new FakePlatform(@"C:\Canonical\large.exe", "00112233:1", new PublisherVerificationResult(TargetPublisherStatus.Unsigned));
+                bool ok = TargetIdentityInspector.TryInspectNormalizedPath(
+                    path,
+                    p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read),
+                    platform,
+                    out TargetIdentityResult? result,
+                    out string error);
+
+                Assert.False(ok);
+                Assert.Null(result);
+                Assert.Equal("target_too_large", error);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Public_opened_file_entrypoint_validates_arguments_and_handles()
+        {
+            Assert.False(TargetIdentityInspector.TryInspectOpenedFile(" ", new SafeFileHandle(new IntPtr(-1), false), CancellationToken.None, out TargetIdentityResult? result, out string error));
+            Assert.Null(result);
+            Assert.Equal("path_required", error);
+
+            using SafeFileHandle invalid = new SafeFileHandle(new IntPtr(-1), false);
+            Assert.Throws<ArgumentNullException>(() => TargetIdentityInspector.TryInspectOpenedFile(@"C:\Tools\app.exe", null!, CancellationToken.None, out _, out _));
+            Assert.False(TargetIdentityInspector.TryInspectOpenedFile(@"C:\Tools\app.exe", invalid, CancellationToken.None, out result, out error));
+            Assert.Equal("target_unreadable", error);
+
+            Assert.False(TargetIdentityInspector.TryInspectFile(@"\\server\share\app.exe", out result, out error));
+            Assert.Equal("unc_or_device_path", error);
+        }
+
+        [Fact]
+        public void Windows_entrypoint_verifies_signed_system_binary_through_handle()
+        {
+            // Invalid-signature and catalog-signed publisher fixtures are not present on CI and
+            // remain explicitly unverified; signed system binaries exercise the handle trust path.
+            if (!OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            string path = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            bool ok = TargetIdentityInspector.TryInspectFile(path, out TargetIdentityResult? result, out string error);
+
+            Assert.True(ok, error);
+            Assert.NotNull(result);
+            Assert.False(string.IsNullOrWhiteSpace(result!.Sha256));
+            Assert.True(
+                result.PublisherStatus == TargetPublisherStatus.Trusted || result.PublisherStatus == TargetPublisherStatus.CatalogSigned,
+                "Unexpected publisher status: " + result.PublisherStatus);
+            if (result.PublisherStatus == TargetPublisherStatus.Trusted)
+            {
+                Assert.False(string.IsNullOrWhiteSpace(result.Publisher));
+                Assert.False(string.IsNullOrWhiteSpace(result.SignerThumbprint));
+            }
+        }
+
+        [Fact]
         public void Rejects_invalid_file_handle_before_identity_resolution()
         {
             FakePlatform platform = new FakePlatform(@"C:\Canonical\tool.exe", "00112233:1", new PublisherVerificationResult(TargetPublisherStatus.Trusted));
