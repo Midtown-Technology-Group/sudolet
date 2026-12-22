@@ -192,7 +192,8 @@ namespace Sudolet
                 this.launchAuditService.RulesLoadFailures,
                 this.launchRateLimiter.RejectedCount,
                 this.launchRunner.AbandonedInspections,
-                this.launchRunner.ActiveInspections);
+                this.launchRunner.ActiveInspections,
+                this.launchAuditService.LastAuditFileError);
         }
 
         private NamedPipeServerStream CreatePipe(bool firstInstance)

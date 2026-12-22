@@ -33,7 +33,8 @@ namespace Sudolet
             long rulesLoadFailures,
             long rateLimitedRequests,
             long abandonedInspections,
-            int activeInspections)
+            int activeInspections,
+            string lastAuditFileError = "")
         {
             this.AcceptedRecords = acceptedRecords;
             this.EventLogWriteFailures = eventLogWriteFailures;
@@ -42,6 +43,7 @@ namespace Sudolet
             this.RateLimitedRequests = rateLimitedRequests;
             this.AbandonedInspections = abandonedInspections;
             this.ActiveInspections = activeInspections;
+            this.LastAuditFileError = lastAuditFileError;
         }
 
         public long AcceptedRecords { get; }
@@ -57,6 +59,8 @@ namespace Sudolet
         public long AbandonedInspections { get; }
 
         public int ActiveInspections { get; }
+
+        public string LastAuditFileError { get; }
     }
 
     /// <summary>
@@ -77,6 +81,7 @@ namespace Sudolet
         private long auditFileWriteFailures;
         private long rulesLoadFailures;
         private long acceptedRecords;
+        private string lastAuditFileError = string.Empty;
 
         public long EventLogWriteFailures => Interlocked.Read(ref this.eventLogWriteFailures);
 
@@ -85,6 +90,8 @@ namespace Sudolet
         public long RulesLoadFailures => Interlocked.Read(ref this.rulesLoadFailures);
 
         public long AcceptedRecords => Interlocked.Read(ref this.acceptedRecords);
+
+        public string LastAuditFileError => Volatile.Read(ref this.lastAuditFileError);
 
         public LaunchAuditResult Audit(LaunchTargetInspection inspection)
         {
@@ -156,12 +163,16 @@ namespace Sudolet
                         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Sudolet");
                     string path = Path.Combine(directory, AuditFileName);
                     LaunchAuditLogFile.AppendLine(path, LaunchAuditFormatter.ToJsonLine(record) + "\n");
+                    Volatile.Write(ref this.lastAuditFileError, string.Empty);
                     return true;
                 }
             }
             catch (Exception exception)
             {
                 Interlocked.Increment(ref this.auditFileWriteFailures);
+                Volatile.Write(
+                    ref this.lastAuditFileError,
+                    exception.GetType().Name + ":" + exception.HResult.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 this.LogFailureRateLimited("Launch audit file write failed: " + exception.GetType().Name);
                 return false;
             }

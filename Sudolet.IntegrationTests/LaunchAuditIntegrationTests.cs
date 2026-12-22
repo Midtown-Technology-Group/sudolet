@@ -89,12 +89,24 @@ namespace Sudolet.IntegrationTests
                 using AdminGroupPipeServer server = new AdminGroupPipeServer(pipeName);
                 server.Start();
                 using AdminGroupClient client = new AdminGroupClient(pipeName, new TrustingServerVerifier());
+                int linesBefore = File.Exists(auditFile) ? File.ReadAllLines(auditFile).Length : 0;
 
                 bool accepted = false;
                 LocalUserFixture.RunAs(
                     LocalUserFixture.LogonToken(user.UserName, user.Password, LocalUserFixture.Logon32LogonInteractive),
                     () => RunWithRetry(() => accepted = client.AuditLaunchTarget(target)));
 
+                LaunchAuditHealth health = server.GetLaunchAuditHealth();
+                int linesAfter = File.Exists(auditFile) ? File.ReadAllLines(auditFile).Length : 0;
+                Assert.True(
+                    linesAfter > linesBefore,
+                    string.Format(
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        "No new JSONL record was written; accepted={0} eventLogFailures={1} auditFileFailures={2} lastError={3}",
+                        accepted,
+                        health.EventLogWriteFailures,
+                        health.AuditFileWriteFailures,
+                        health.LastAuditFileError));
                 Assert.True(accepted);
                 Assert.True(File.Exists(auditFile));
                 JsonElement record = ReadLastAuditRecord(auditFile, target);
