@@ -166,10 +166,12 @@ Not observed or enforced in this MVP:
 - UNC targets and paths over 512 characters are parsed as unparsed/unsupported
   rather than hashed; files over 512 MB or slow/oplocked files time out or skip
   hashing with `hashStatus`; inspections are taken after the request and can
-  differ from what actually ran. Successful inspections resolve canonical paths
-  from the opened handle (`GetFinalPathNameByHandle`), so 8.3 short names,
-  junctions, and mapped/subst drives match the canonical path; failed
-  inspections fall back to the observed path for path-only rules.
+  differ from what actually ran. `FileShare.Read` can also reject a target with
+  an existing writer/deleter handle as `target_unreadable` while path-only rules
+  still evaluate. Successful inspections resolve canonical paths from the opened
+  handle (`GetFinalPathNameByHandle`), so 8.3 short names, junctions, and
+  mapped/subst drives match the canonical path; failed inspections fall back to
+  the observed path for path-only rules.
 - Publisher/certificate metadata uses the W3 WinVerifyTrust path+handle
   inspection. Catalog-signed files report `catalog_signed` without embedded
   publisher/thumbprint metadata; signer certificate extraction still reopens the

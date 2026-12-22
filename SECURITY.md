@@ -67,9 +67,11 @@ source.
   512 MB limit on the opened handle, hashes the retained handle, and runs
   WinVerifyTrust as SYSTEM with both the canonical path and the retained handle
   (opened `FileShare.Read` to pin the file object; catalog lookup uses the path).
-  Policy decisions are logged with `enforced=false`; failed inspections are
-  recorded as unknown without policy evaluation. Policy enforcement is still
-  pending. Residual limitations: signer certificate metadata extraction still
+  Policy decisions are logged with `enforced=false`; for this launcher path,
+  failed inspections are recorded as unknown without policy evaluation. UAC
+  audit mode intentionally still evaluates path-only rules against the observed
+  Appinfo event path when hashing/publisher inspection fails. Policy enforcement
+  is still pending. Residual limitations: signer certificate metadata extraction still
   reopens the handle-derived canonical path as SYSTEM; uncancelable OS
   open/WinVerifyTrust calls can outlive the 5 s timeout while remaining bounded by
   the four-worker cap and finally-revert behavior.

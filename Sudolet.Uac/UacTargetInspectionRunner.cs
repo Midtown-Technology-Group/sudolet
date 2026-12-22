@@ -18,11 +18,13 @@ namespace Sudolet.Uac
 
         private readonly TimeSpan timeout;
         private readonly Func<string, CancellationToken, UacTargetInspection> inspector;
+        private readonly int maximumAbandonedInspections;
         private long abandonedInspections;
 
         public UacTargetInspectionRunner(
             TimeSpan? timeout = null,
-            Func<string, CancellationToken, UacTargetInspection>? inspector = null)
+            Func<string, CancellationToken, UacTargetInspection>? inspector = null,
+            int maximumAbandonedInspections = MaximumAbandonedInspections)
         {
             TimeSpan value = timeout ?? DefaultTimeout;
             if (value <= TimeSpan.Zero || value.TotalMilliseconds > int.MaxValue)
@@ -30,15 +32,17 @@ namespace Sudolet.Uac
                 throw new ArgumentOutOfRangeException(nameof(timeout));
             }
 
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumAbandonedInspections);
             this.timeout = value;
             this.inspector = inspector ?? UacTargetInspector.Inspect;
+            this.maximumAbandonedInspections = maximumAbandonedInspections;
         }
 
         public long AbandonedInspections => Interlocked.Read(ref this.abandonedInspections);
 
         public async Task<UacTargetInspection> InspectAsync(string targetPath, CancellationToken stopToken)
         {
-            if (this.AbandonedInspections >= MaximumAbandonedInspections)
+            if (this.AbandonedInspections >= this.maximumAbandonedInspections)
             {
                 return UacTargetInspection.Failure("busy");
             }
@@ -91,7 +95,20 @@ namespace Sudolet.Uac
             }
             catch (OperationCanceledException) when (stopToken.IsCancellationRequested)
             {
+                lock (abandonmentGate)
+                {
+                    if (!inspectionFinished)
+                    {
+                        countedAbandoned = true;
+                        Interlocked.Increment(ref this.abandonedInspections);
+                    }
+                }
+
                 throw;
+            }
+            catch (OperationCanceledException)
+            {
+                return UacTargetInspection.Failure("timeout");
             }
             catch (Exception)
             {

@@ -6,6 +6,7 @@ namespace Sudolet.Uac.Tests
     using System.Security.Cryptography;
     using System.Threading;
     using System.Threading.Tasks;
+    using Microsoft.Win32.SafeHandles;
     using Sudolet.Policy;
     using Sudolet.Targeting;
     using Sudolet.Uac;
@@ -15,6 +16,10 @@ namespace Sudolet.Uac.Tests
     {
         private const string TargetHash = "1111111111111111111111111111111111111111111111111111111111111111";
         private const string Thumbprint = "0123456789ABCDEF0123456789ABCDEF01234567";
+        private static readonly string[] PublisherStatusNames =
+        {
+            "trusted", "unsigned", "invalid_signature", "catalog_signed", "unavailable", "ambiguous", "unknown",
+        };
 
         [Fact]
         public void InspectOpenedFile_hashes_and_returns_canonical_path()
@@ -25,7 +30,7 @@ namespace Sudolet.Uac.Tests
             try
             {
                 string expectedHash = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
-                using Microsoft.Win32.SafeHandles.SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
                 UacTargetInspection inspection = UacTargetInspector.InspectOpenedFile(path, handle, CancellationToken.None);
 
                 Assert.True(inspection.Succeeded, inspection.HashStatus);
@@ -33,9 +38,7 @@ namespace Sudolet.Uac.Tests
                 Assert.Equal(expectedHash, inspection.Sha256);
                 Assert.False(string.IsNullOrWhiteSpace(inspection.CanonicalPath));
                 Assert.NotNull(inspection.Identity);
-                Assert.Contains(
-                    inspection.PublisherStatus,
-                    new[] { "trusted", "unsigned", "invalid_signature", "catalog_signed", "unavailable", "ambiguous", "unknown" });
+                Assert.Contains(inspection.PublisherStatus, PublisherStatusNames);
                 if (inspection.PublisherStatus != "trusted")
                 {
                     Assert.Null(inspection.Publisher);
@@ -55,7 +58,7 @@ namespace Sudolet.Uac.Tests
             File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
             try
             {
-                using Microsoft.Win32.SafeHandles.SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
                 using CancellationTokenSource cancellation = new CancellationTokenSource();
                 cancellation.Cancel();
                 UacTargetInspection inspection = UacTargetInspector.InspectOpenedFile(path, handle, cancellation.Token);
@@ -79,8 +82,101 @@ namespace Sudolet.Uac.Tests
             Assert.Equal("unsupported_path", UacTargetInspector.Inspect("relative\\app.exe", CancellationToken.None).HashStatus);
             Assert.Equal("unsupported_path", UacTargetInspector.Inspect(@"\\server\share\app.exe", CancellationToken.None).HashStatus);
             Assert.Equal("unsupported_path", UacTargetInspector.Inspect(@"C:\Tools\*.exe", CancellationToken.None).HashStatus);
+            Assert.Equal("unsupported_path", UacTargetInspector.Inspect(@"C:\Tools\" + "\u0001" + "app.exe", CancellationToken.None).HashStatus);
             Assert.Equal("unsupported_path", UacTargetInspector.Inspect(@"C:\" + new string('a', 510) + ".exe", CancellationToken.None).HashStatus);
             Assert.Equal("alternate_data_stream", UacTargetInspector.Inspect(@"C:\Tools\app.exe:stream", CancellationToken.None).HashStatus);
+            Assert.Equal("relative_segment", UacTargetInspector.Inspect(@"C:\Tools\..\Windows\System32\cmd.exe", CancellationToken.None).HashStatus);
+            Assert.Equal("trailing_dot_or_space", UacTargetInspector.Inspect(@"C:\Tools\app.exe.", CancellationToken.None).HashStatus);
+            Assert.Equal("trailing_dot_or_space", UacTargetInspector.Inspect(@"C:\Tools \app.exe", CancellationToken.None).HashStatus);
+            Assert.Equal("not_fixed_drive", UacTargetInspector.InspectCore(@"C:\Tools\app.exe", CancellationToken.None, _ => false, _ => throw new InvalidOperationException()).HashStatus);
+            Assert.Equal("not_fixed_drive", UacTargetInspector.InspectCore(@"C:\Tools\app.exe", CancellationToken.None, _ => throw new IOException("drive"), _ => throw new InvalidOperationException()).HashStatus);
+
+            string? fixedDriveCandidate = null;
+            UacTargetInspection normalized = UacTargetInspector.InspectCore(
+                "C:/Tools/app.exe",
+                CancellationToken.None,
+                candidate =>
+                {
+                    fixedDriveCandidate = candidate;
+                    return false;
+                },
+                _ => throw new InvalidOperationException());
+            Assert.Equal("not_fixed_drive", normalized.HashStatus);
+            Assert.Equal(@"C:\Tools\app.exe", fixedDriveCandidate);
+        }
+
+        [Fact]
+        public void Inspect_core_maps_open_failures_and_success()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "sudolet-uac-core-" + Guid.NewGuid().ToString("N") + ".exe");
+            File.WriteAllBytes(path, new byte[] { 4, 5, 6 });
+            try
+            {
+                UacTargetInspection success = UacTargetInspector.InspectCore(
+                    @"C:\Tools\app.exe",
+                    CancellationToken.None,
+                    _ => true,
+                    _ => File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read));
+                Assert.True(success.Succeeded, success.HashStatus);
+                Assert.Equal("ok", success.HashStatus);
+
+                UacTargetInspection cancelled = UacTargetInspector.InspectCore(
+                    @"C:\Tools\app.exe",
+                    new CancellationToken(true),
+                    _ => true,
+                    _ => File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read));
+                Assert.Equal("timeout", cancelled.HashStatus);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+
+            Assert.Equal("not_found", MapOpenFailure(new FileNotFoundException()).HashStatus);
+            Assert.Equal("not_found", MapOpenFailure(new DirectoryNotFoundException()).HashStatus);
+            Assert.Equal("target_unreadable", MapOpenFailure(new UnauthorizedAccessException()).HashStatus);
+            Assert.Equal("target_unreadable", MapOpenFailure(new IOException()).HashStatus);
+            Assert.Equal("unsupported_path", MapOpenFailure(new ArgumentException()).HashStatus);
+            Assert.Equal("unsupported_path", MapOpenFailure(new NotSupportedException()).HashStatus);
+            Assert.Equal("timeout", MapOpenFailure(new OperationCanceledException()).HashStatus);
+            Assert.Equal("error", MapOpenFailure(new InvalidOperationException()).HashStatus);
+        }
+
+        [Fact]
+        public void InspectOpenedFile_rejects_invalid_inputs_and_maps_failures()
+        {
+            using SafeFileHandle invalid = new SafeFileHandle(new IntPtr(-1), false);
+            Assert.Equal("unsupported_path", UacTargetInspector.InspectOpenedFile(string.Empty, invalid, CancellationToken.None).HashStatus);
+            Assert.Equal("unsupported_path", UacTargetInspector.InspectOpenedFile(@"C:\" + new string('a', 510) + ".exe", invalid, CancellationToken.None).HashStatus);
+            Assert.Equal("target_unreadable", UacTargetInspector.InspectOpenedFile(@"C:\Tools\app.exe", invalid, CancellationToken.None).HashStatus);
+
+            string path = Path.Combine(Path.GetTempPath(), "sudolet-uac-large-" + Guid.NewGuid().ToString("N") + ".exe");
+            try
+            {
+                using (FileStream stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write))
+                {
+                    stream.SetLength(TargetIdentityInspector.MaximumHashedFileBytes + 1);
+                }
+
+                using SafeFileHandle huge = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                UacTargetInspection tooLarge = UacTargetInspector.InspectOpenedFile(@"C:\Tools\large.exe", huge, CancellationToken.None);
+                Assert.Equal("too_large", tooLarge.HashStatus);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+
+            Assert.Equal("timeout", UacTargetInspector.InspectOpenedFile(@"C:\Tools\app.exe", invalid, new CancellationToken(true)).HashStatus);
+        }
+
+        private static UacTargetInspection MapOpenFailure(Exception exception)
+        {
+            return UacTargetInspector.InspectCore(
+                @"C:\Tools\app.exe",
+                CancellationToken.None,
+                _ => true,
+                _ => throw exception);
         }
 
         [Fact]
@@ -262,6 +358,64 @@ namespace Sudolet.Uac.Tests
         }
 
         [Fact]
+        public void Failed_inspection_never_matches_combined_hash_or_publisher_rules()
+        {
+            UacTargetInspection inspection = UacTargetInspection.Failure("target_unreadable");
+            UacRequestFacts facts = UacTargetAudit.CreateRuleFacts(
+                @"C:\Tools\missing.exe",
+                string.Empty,
+                inspection,
+                DateTimeOffset.UtcNow);
+            UacRuleSet rules = new UacRuleSet
+            {
+                Mode = UacControlMode.Audit,
+                DefaultDecision = UacRuleAction.Prompt,
+                Rules = new List<UacRuleDefinition>
+                {
+                    new UacRuleDefinition
+                    {
+                        Id = "path-hash",
+                        Action = UacRuleAction.Allow,
+                        Match = new UacRuleMatch { Path = @"C:\Tools\*.exe", Sha256 = TargetHash },
+                    },
+                    new UacRuleDefinition
+                    {
+                        Id = "path-publisher",
+                        Action = UacRuleAction.Allow,
+                        Match = new UacRuleMatch { Path = @"C:\Tools\*.exe", Publisher = "Contoso*" },
+                    },
+                },
+            };
+
+            UacRuleEvaluation evaluation = UacRuleEvaluator.Evaluate(rules, facts);
+
+            Assert.Equal(UacRuleAction.Prompt, evaluation.Decision);
+            Assert.Null(evaluation.MatchedRuleId);
+        }
+
+        [Fact]
+        public void Long_canonical_path_is_untruncated_for_rules_and_bounded_in_record()
+        {
+            string canonical = @"C:\" + new string('a', 600) + ".exe";
+            TargetIdentityResult identity = new TargetIdentityResult(
+                canonical,
+                canonical,
+                "00112233:1",
+                10,
+                TargetHash,
+                new PublisherVerificationResult(TargetPublisherStatus.Trusted, "Contoso", Thumbprint));
+            UacTargetInspection inspection = UacTargetInspection.Success(identity);
+
+            UacRequestFacts facts = UacTargetAudit.CreateRuleFacts(canonical, string.Empty, inspection, DateTimeOffset.UtcNow);
+            UacAuditRecord record = new UacAuditRecord();
+            UacTargetAudit.PopulateRecord(record, inspection);
+
+            Assert.Equal(canonical, facts.TargetPath);
+            Assert.Equal(512, record.CanonicalPath.Length);
+            Assert.EndsWith("a", record.CanonicalPath, StringComparison.Ordinal);
+        }
+
+        [Fact]
         public async Task Runner_times_out_and_releases_abandoned_slot_after_worker_returns()
         {
             using ManualResetEventSlim release = new ManualResetEventSlim(false);
@@ -269,7 +423,7 @@ namespace Sudolet.Uac.Tests
                 TimeSpan.FromMilliseconds(50),
                 (_, _) =>
                 {
-                    release.Wait();
+                    release.Wait(CancellationToken.None);
                     return UacTargetInspection.Failure("not_found");
                 });
 
@@ -285,22 +439,24 @@ namespace Sudolet.Uac.Tests
         [Fact]
         public async Task Runner_stops_accepting_work_at_abandoned_cap_and_recovers_when_slots_return()
         {
+            const int maximumAbandoned = 2;
             using ManualResetEventSlim release = new ManualResetEventSlim(false);
             UacTargetInspectionRunner runner = new UacTargetInspectionRunner(
                 TimeSpan.FromMilliseconds(50),
                 (_, _) =>
                 {
-                    release.Wait();
+                    release.Wait(CancellationToken.None);
                     return UacTargetInspection.Failure("not_found");
-                });
+                },
+                maximumAbandoned);
 
-            for (int index = 0; index < UacTargetInspectionRunner.MaximumAbandonedInspections; index++)
+            for (int index = 0; index < maximumAbandoned; index++)
             {
                 UacTargetInspection timedOut = await runner.InspectAsync(@"C:\Tools\slow.exe", CancellationToken.None);
                 Assert.Equal("timeout", timedOut.HashStatus);
             }
 
-            Assert.Equal(UacTargetInspectionRunner.MaximumAbandonedInspections, runner.AbandonedInspections);
+            Assert.Equal(maximumAbandoned, runner.AbandonedInspections);
             UacTargetInspection busy = await runner.InspectAsync(@"C:\Tools\slow.exe", CancellationToken.None);
             Assert.Equal("busy", busy.HashStatus);
 
@@ -311,15 +467,54 @@ namespace Sudolet.Uac.Tests
         }
 
         [Fact]
+        public async Task Runner_maps_inspector_exception_to_error()
+        {
+            UacTargetInspectionRunner runner = new UacTargetInspectionRunner(
+                TimeSpan.FromSeconds(1),
+                (_, _) => throw new InvalidOperationException("boom"));
+
+            UacTargetInspection result = await runner.InspectAsync(@"C:\Tools\app.exe", CancellationToken.None);
+
+            Assert.False(result.Succeeded);
+            Assert.Equal("error", result.HashStatus);
+        }
+
+        [Fact]
         public async Task Runner_honors_stop_cancellation_and_rejects_invalid_timeout()
         {
             Assert.Throws<ArgumentOutOfRangeException>(() => new UacTargetInspectionRunner(TimeSpan.Zero));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new UacTargetInspectionRunner(maximumAbandonedInspections: 0));
+            using ManualResetEventSlim started = new ManualResetEventSlim(false);
+            using ManualResetEventSlim release = new ManualResetEventSlim(false);
+            UacTargetInspectionRunner runner = new UacTargetInspectionRunner(
+                TimeSpan.FromSeconds(5),
+                (_, _) =>
+                {
+                    started.Set();
+                    release.Wait(CancellationToken.None);
+                    return UacTargetInspection.Failure("not_found");
+                });
+            using CancellationTokenSource stop = new CancellationTokenSource();
+
+            Task<UacTargetInspection> pending = runner.InspectAsync(@"C:\Tools\slow.exe", stop.Token);
+            Assert.True(started.Wait(TimeSpan.FromSeconds(5)));
+            stop.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+            Assert.Equal(1, runner.AbandonedInspections);
+            release.Set();
+            Assert.True(SpinWait.SpinUntil(() => runner.AbandonedInspections == 0, TimeSpan.FromSeconds(5)));
+        }
+
+        [Fact]
+        public async Task Runner_honors_pre_canceled_stop_token_and_inspector_cancellation()
+        {
             using ManualResetEventSlim release = new ManualResetEventSlim(false);
             UacTargetInspectionRunner runner = new UacTargetInspectionRunner(
                 TimeSpan.FromSeconds(5),
                 (_, token) =>
                 {
-                    release.Wait();
+                    release.Wait(token);
                     return UacTargetInspection.Failure(token.IsCancellationRequested ? "timeout" : "error");
                 });
             using CancellationTokenSource stop = new CancellationTokenSource();
@@ -327,6 +522,12 @@ namespace Sudolet.Uac.Tests
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runner.InspectAsync(@"C:\Tools\slow.exe", stop.Token));
             release.Set();
+
+            UacTargetInspectionRunner cancelingRunner = new UacTargetInspectionRunner(
+                TimeSpan.FromSeconds(5),
+                (_, _) => throw new OperationCanceledException());
+            UacTargetInspection canceled = await cancelingRunner.InspectAsync(@"C:\Tools\app.exe", CancellationToken.None);
+            Assert.Equal("timeout", canceled.HashStatus);
         }
 
         [Fact]
@@ -337,13 +538,17 @@ namespace Sudolet.Uac.Tests
                 return;
             }
 
+            string systemDirectory = Environment.SystemDirectory;
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             string[] candidates =
             {
-                Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-                Path.Combine(Environment.SystemDirectory, "notepad.exe"),
-                Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+                Path.Combine(systemDirectory, "cmd.exe"),
+                Path.Combine(systemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+                Path.Combine(systemDirectory, "notepad.exe"),
+                Path.Combine(programFiles, "dotnet", "dotnet.exe"),
+                Path.Combine(programFiles, "PowerShell", "7", "pwsh.exe"),
             };
-
+            List<string> observed = new List<string>();
             foreach (string candidate in candidates)
             {
                 if (!File.Exists(candidate))
@@ -353,6 +558,7 @@ namespace Sudolet.Uac.Tests
 
                 UacTargetInspection inspection = UacTargetInspector.Inspect(candidate, CancellationToken.None);
                 Assert.True(inspection.Succeeded, candidate + ": " + inspection.HashStatus);
+                observed.Add(candidate + "=" + inspection.PublisherStatus);
                 if (inspection.PublisherStatus == "trusted")
                 {
                     Assert.False(string.IsNullOrWhiteSpace(inspection.Publisher));
@@ -366,7 +572,32 @@ namespace Sudolet.Uac.Tests
                 }
             }
 
-            Assert.Fail("No signed Windows system binary was available for publisher inspection.");
+            Assert.Fail("No signed Windows binary was available for publisher inspection; observed: " + string.Join(", ", observed));
+        }
+
+        [Fact]
+        public void Windows_inspection_reports_unsigned_for_unsigned_copy()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            string path = Path.Combine(Path.GetTempPath(), "sudolet-uac-" + Guid.NewGuid().ToString("N") + ".exe");
+            File.Copy(typeof(UacTargetInspector).Assembly.Location, path);
+            try
+            {
+                UacTargetInspection inspection = UacTargetInspector.Inspect(path, CancellationToken.None);
+
+                Assert.True(inspection.Succeeded, inspection.HashStatus);
+                Assert.Equal("unsigned", inspection.PublisherStatus);
+                Assert.Null(inspection.Publisher);
+                Assert.Null(inspection.SignerThumbprint);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
         }
     }
 }

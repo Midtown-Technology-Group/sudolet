@@ -1,6 +1,7 @@
 namespace Sudolet.Uac
 {
     using System;
+    using System.Buffers;
     using System.Collections.Generic;
     using System.IO;
     using System.Threading;
@@ -106,23 +107,73 @@ namespace Sudolet.Uac
     {
         public const int MaximumTargetPathLength = 512;
 
+        private const string TimeoutError = "timeout";
+        private const string UnsupportedPathError = "unsupported_path";
+        private const string ErrorCode = "error";
+        private static readonly SearchValues<char> InvalidPathCharacters = SearchValues.Create("*?<>|\"");
+
         public static UacTargetInspection Inspect(string? targetPath, CancellationToken cancellationToken)
         {
-            if (!TryValidateTargetPath(targetPath, out string normalizedPath, out string error))
+            return InspectCore(targetPath, cancellationToken, IsFixedLocalDrive, OpenPinnedTarget);
+        }
+
+        public static UacTargetInspection InspectOpenedFile(string normalizedPath, SafeFileHandle handle, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(handle);
+            if (string.IsNullOrWhiteSpace(normalizedPath) || normalizedPath.Length > MaximumTargetPathLength)
+            {
+                return UacTargetInspection.Failure(UnsupportedPathError);
+            }
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return UacTargetInspection.Failure(TimeoutError);
+            }
+
+            try
+            {
+                bool ok = TargetIdentityInspector.TryInspectOpenedFile(
+                    normalizedPath,
+                    handle,
+                    cancellationToken,
+                    out TargetIdentityResult? result,
+                    out string error);
+                if (ok && result != null)
+                {
+                    return UacTargetInspection.Success(result);
+                }
+
+                return UacTargetInspection.Failure(MapError(error, cancellationToken));
+            }
+            catch (Exception)
+            {
+                return UacTargetInspection.Failure(ErrorCode);
+            }
+        }
+
+        internal static UacTargetInspection InspectCore(
+            string? targetPath,
+            CancellationToken cancellationToken,
+            Func<string, bool> isFixedLocalDrive,
+            Func<string, SafeFileHandle> openTargetFile)
+        {
+            ArgumentNullException.ThrowIfNull(isFixedLocalDrive);
+            ArgumentNullException.ThrowIfNull(openTargetFile);
+            if (!TryValidateTargetPath(targetPath, isFixedLocalDrive, out string normalizedPath, out string error))
             {
                 return UacTargetInspection.Failure(error);
             }
 
             if (cancellationToken.IsCancellationRequested)
             {
-                return UacTargetInspection.Failure("timeout");
+                return UacTargetInspection.Failure(TimeoutError);
             }
 
             try
             {
                 // FileShare.Read denies write/delete sharing so the retained handle pins
                 // the object through hashing and trust verification.
-                using SafeFileHandle handle = File.OpenHandle(normalizedPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using SafeFileHandle handle = openTargetFile(normalizedPath);
                 return InspectOpenedFile(normalizedPath, handle, cancellationToken);
             }
             catch (FileNotFoundException)
@@ -143,71 +194,44 @@ namespace Sudolet.Uac
             }
             catch (ArgumentException)
             {
-                return UacTargetInspection.Failure("unsupported_path");
+                return UacTargetInspection.Failure(UnsupportedPathError);
             }
             catch (NotSupportedException)
             {
-                return UacTargetInspection.Failure("unsupported_path");
+                return UacTargetInspection.Failure(UnsupportedPathError);
             }
             catch (OperationCanceledException)
             {
-                return UacTargetInspection.Failure("timeout");
+                return UacTargetInspection.Failure(TimeoutError);
             }
             catch (Exception)
             {
-                return UacTargetInspection.Failure("error");
+                return UacTargetInspection.Failure(ErrorCode);
             }
         }
 
-        public static UacTargetInspection InspectOpenedFile(string normalizedPath, SafeFileHandle handle, CancellationToken cancellationToken)
+        private static SafeFileHandle OpenPinnedTarget(string normalizedPath)
         {
-            ArgumentNullException.ThrowIfNull(handle);
-            if (string.IsNullOrWhiteSpace(normalizedPath) || normalizedPath.Length > MaximumTargetPathLength)
-            {
-                return UacTargetInspection.Failure("unsupported_path");
-            }
-
-            if (cancellationToken.IsCancellationRequested)
-            {
-                return UacTargetInspection.Failure("timeout");
-            }
-
-            try
-            {
-                bool ok = TargetIdentityInspector.TryInspectOpenedFile(
-                    normalizedPath,
-                    handle,
-                    cancellationToken,
-                    out TargetIdentityResult? result,
-                    out string error);
-                if (ok && result != null)
-                {
-                    return UacTargetInspection.Success(result);
-                }
-
-                return UacTargetInspection.Failure(MapError(error, cancellationToken));
-            }
-            catch (OperationCanceledException)
-            {
-                return UacTargetInspection.Failure("timeout");
-            }
-            catch (Exception)
-            {
-                return UacTargetInspection.Failure("error");
-            }
+            return File.OpenHandle(normalizedPath, FileMode.Open, FileAccess.Read, FileShare.Read);
         }
 
-        private static bool TryValidateTargetPath(string? targetPath, out string normalizedPath, out string error)
+        private static bool IsFixedLocalDrive(string candidate)
+        {
+            string? root = Path.GetPathRoot(candidate);
+            return !string.IsNullOrEmpty(root) && new DriveInfo(root).DriveType == DriveType.Fixed;
+        }
+
+        private static bool TryValidateTargetPath(string? targetPath, Func<string, bool> isFixedLocalDrive, out string normalizedPath, out string error)
         {
             normalizedPath = string.Empty;
             error = string.Empty;
-            if (string.IsNullOrWhiteSpace(targetPath) || targetPath!.Length > MaximumTargetPathLength)
+            if (string.IsNullOrWhiteSpace(targetPath) || targetPath.Length > MaximumTargetPathLength)
             {
-                error = "unsupported_path";
+                error = UnsupportedPathError;
                 return false;
             }
 
-            string candidate = targetPath.Trim();
+            string candidate = targetPath.Trim().Replace('/', '\\');
             if (candidate.Length > MaximumTargetPathLength
                 || candidate.StartsWith(@"\\", StringComparison.Ordinal)
                 || candidate.Length < 3
@@ -215,7 +239,7 @@ namespace Sudolet.Uac
                 || candidate[1] != ':'
                 || candidate[2] != '\\')
             {
-                error = "unsupported_path";
+                error = UnsupportedPathError;
                 return false;
             }
 
@@ -225,9 +249,9 @@ namespace Sudolet.Uac
                 return false;
             }
 
-            if (candidate.IndexOfAny(new[] { '*', '?', '<', '>', '|', '"' }) >= 0)
+            if (candidate.AsSpan().IndexOfAny(InvalidPathCharacters) >= 0)
             {
-                error = "unsupported_path";
+                error = UnsupportedPathError;
                 return false;
             }
 
@@ -235,21 +259,37 @@ namespace Sudolet.Uac
             {
                 if (char.IsControl(character))
                 {
-                    error = "unsupported_path";
+                    error = UnsupportedPathError;
                     return false;
                 }
             }
 
-            try
+            foreach (string segment in candidate.Split('\\'))
             {
-                string? root = Path.GetPathRoot(candidate);
-                if (string.IsNullOrEmpty(root) || new DriveInfo(root).DriveType != DriveType.Fixed)
+                if (segment == "." || segment == "..")
                 {
-                    error = "not_fixed_drive";
+                    error = "relative_segment";
+                    return false;
+                }
+
+                if (segment.EndsWith(" ", StringComparison.Ordinal) || segment.EndsWith(".", StringComparison.Ordinal))
+                {
+                    error = "trailing_dot_or_space";
                     return false;
                 }
             }
+
+            bool fixedLocalDrive;
+            try
+            {
+                fixedLocalDrive = isFixedLocalDrive(candidate);
+            }
             catch (Exception exception) when (exception is ArgumentException || exception is IOException || exception is UnauthorizedAccessException || exception is NotSupportedException)
+            {
+                fixedLocalDrive = false;
+            }
+
+            if (!fixedLocalDrive)
             {
                 error = "not_fixed_drive";
                 return false;
@@ -263,7 +303,7 @@ namespace Sudolet.Uac
         {
             if (cancellationToken.IsCancellationRequested || string.Equals(error, "target_timeout", StringComparison.Ordinal))
             {
-                return "timeout";
+                return TimeoutError;
             }
 
             if (string.Equals(error, "target_too_large", StringComparison.Ordinal))
@@ -271,7 +311,7 @@ namespace Sudolet.Uac
                 return "too_large";
             }
 
-            return string.IsNullOrWhiteSpace(error) ? "error" : error;
+            return string.IsNullOrWhiteSpace(error) ? ErrorCode : error;
         }
     }
 
@@ -317,7 +357,7 @@ namespace Sudolet.Uac
             record.HashStatus = inspection.HashStatus;
             record.Sha256 = inspection.Succeeded ? inspection.Sha256 : null;
             record.CanonicalPath = inspection.Succeeded && !string.IsNullOrWhiteSpace(inspection.CanonicalPath)
-                ? inspection.CanonicalPath!
+                ? inspection.CanonicalPath
                 : UacAuditRecord.UnknownValue;
             record.PublisherStatus = inspection.Succeeded ? inspection.PublisherStatus : UacAuditRecord.UnknownValue;
             record.Publisher = inspection.Succeeded ? inspection.Publisher : null;

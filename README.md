@@ -51,9 +51,10 @@ Implemented:
 - **UAC audit-mode MVP (opt-in):** the service observes Appinfo-verified
   `Microsoft-Windows-LUA` ETW event 15028 through a bounded worker, evaluates JSON
   audit rules by canonical path/SHA-256 and trusted publisher/thumbprint via the
-  W3 single-handle inspector, and records `UacAuditObserved` (201) plus protected
-  `uac-audit.jsonl` when `UAC Audit Enabled=1` is set (default off until a real
-  capture fixture is validated). A modern dark endpoint-privilege-style consent preview is available
+  single-handle target inspector, and records `UacAuditObserved` (201) plus
+  protected `uac-audit.jsonl` when `UAC Audit Enabled=1` is set (default off
+  until a real capture fixture is validated). A modern dark
+  endpoint-privilege-style consent preview is available
   via `SudoletUI.exe --uac-preview` and `--render-uac-preview`; snapshots from CI
   are in the `sudolet-uac-preview` workflow artifact. Audit mode does not replace,
   block, or manipulate native UAC; see [docs/UAC-AUDIT-MODE.md](docs/UAC-AUDIT-MODE.md).
