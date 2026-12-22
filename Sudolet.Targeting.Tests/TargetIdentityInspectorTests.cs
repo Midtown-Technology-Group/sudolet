@@ -178,6 +178,78 @@ namespace Sudolet.Targeting.Tests
             Assert.Equal("unc_or_device_path", error);
         }
 
+
+        [Fact]
+        public void Rejects_invalid_arguments_and_empty_identity_or_blank_canonical_path()
+        {
+            FakePlatform platform = new FakePlatform(@"C:\Canonical\tool.exe", "00112233:1", new PublisherVerificationResult(TargetPublisherStatus.Trusted, "Contoso", "AA"));
+            Assert.Throws<ArgumentNullException>(() => TargetIdentityInspector.TryInspectNormalizedPath("x", null!, platform, out _, out _));
+            Assert.Throws<ArgumentNullException>(() => TargetIdentityInspector.TryInspectNormalizedPath("x", p => File.OpenHandle(p), null!, out _, out _));
+            Assert.False(TargetIdentityInspector.TryInspectNormalizedPath(" ", p => File.OpenHandle(p), platform, out TargetIdentityResult? result, out string error));
+            Assert.Null(result);
+            Assert.Equal("path_required", error);
+
+            string path = CreateTempFile("sudolet-empty-canonical");
+            try
+            {
+                FakePlatform blank = new FakePlatform(" ", "00112233:1", new PublisherVerificationResult(TargetPublisherStatus.Trusted));
+                Assert.False(TargetIdentityInspector.TryInspectNormalizedPath(path, p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read), blank, out result, out error));
+                Assert.Equal("target_identity_unavailable", error);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Treats_null_or_undefined_publisher_result_as_unavailable()
+        {
+            string path = CreateTempFile("sudolet-null-publisher");
+            try
+            {
+                NullPublisherPlatform nullPlatform = new NullPublisherPlatform();
+                bool ok = TargetIdentityInspector.TryInspectNormalizedPath(path, p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read), nullPlatform, out TargetIdentityResult? result, out string error);
+                Assert.True(ok, error);
+                Assert.Equal(TargetPublisherStatus.Unavailable, result!.PublisherStatus);
+
+                FakePlatform undefinedPlatform = new FakePlatform(@"C:\Canonical\tool.exe", "00112233:1", new PublisherVerificationResult((TargetPublisherStatus)999));
+                ok = TargetIdentityInspector.TryInspectNormalizedPath(path, p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read), undefinedPlatform, out result, out error);
+                Assert.True(ok, error);
+                Assert.Equal(TargetPublisherStatus.Unavailable, result!.PublisherStatus);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Rejects_invalid_file_handle_before_identity_resolution()
+        {
+            FakePlatform platform = new FakePlatform(@"C:\Canonical\tool.exe", "00112233:1", new PublisherVerificationResult(TargetPublisherStatus.Trusted));
+            using SafeFileHandle invalid = new SafeFileHandle(new IntPtr(-1), false);
+            bool ok = TargetIdentityInspector.TryInspectNormalizedPath(@"C:\Tools\app.exe", _ => invalid, platform, out TargetIdentityResult? result, out string error);
+            Assert.False(ok);
+            Assert.Null(result);
+            Assert.Equal("target_unreadable", error);
+        }
+
+        private sealed class NullPublisherPlatform : ITargetIdentityPlatform
+        {
+            public bool TryResolveFileIdentity(SafeFileHandle handle, string normalizedPath, out TargetFileIdentity? identity, out string error)
+            {
+                identity = new TargetFileIdentity(@"C:\Canonical\tool.exe", "00112233:1");
+                error = string.Empty;
+                return true;
+            }
+
+            public PublisherVerificationResult VerifyPublisher(SafeFileHandle handle, string canonicalPath, string sha256)
+            {
+                return null!;
+            }
+        }
+
         private static string CreateTempFile(string prefix)
         {
             string path = Path.Combine(Path.GetTempPath(), prefix + "-" + Guid.NewGuid().ToString("N") + ".bin");
