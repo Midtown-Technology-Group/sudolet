@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "synthetic-15028-unparsed-payload",
+  "eventId": 15028,
+  "scenario": "unparsed_payload",
+  "provenance": {
+    "kind": "synthetic",
+    "source": "constructed non-UTF-16LE payload",
+    "osBuild": null,
+    "sessionType": null,
+    "capturedAtUtc": null
+  },
+  "expected": {
+    "parse": "unparsed",
+    "targetPath": null,
+    "commandLine": null
+  },
+  "payloadBase64": "bm8gdXRmMTYgdGFyZ2V0IGhlcmU=",
+  "notes": "Parser must return null and the audit path must record unparsed_payload instead of dropping. Synthetic."
+}

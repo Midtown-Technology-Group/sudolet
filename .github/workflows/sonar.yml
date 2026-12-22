@@ -57,6 +57,9 @@ jobs:
         if: steps.sonar.outputs.enabled == 'true'
         run: |
           set -euo pipefail
+          # Linux CI can execute only the cross-platform libraries and tests.
+          # Windows-only service/security projects run in the Windows CI job and
+          # are excluded from the Linux coverage gate rather than reported as 0%.
           .sonar-scanner/dotnet-sonarscanner begin \
             /k:"Midtown-Technology-Group_sudolet" \
             /o:"mtg-thomas" \
@@ -64,6 +67,8 @@ jobs:
             /d:sonar.host.url="$SONAR_HOST_URL" \
             /d:sonar.qualitygate.wait=true \
             /d:sonar.qualitygate.timeout=300 \
+            /d:sonar.exclusions="lab/**,Sudolet.Uac.Tests/Fixtures/**,.github/**,**/bin/**,**/obj/**,**/packages.lock.json" \
+            /d:sonar.coverage.exclusions="Service/**,ProcessCommunication/**,Logging/**,LsaLogonSessions/**,Settings/**,UserList/**,Sudolet.UI/**,Sudolet.Targeting/WindowsTargetIdentityPlatform.cs" \
             /d:sonar.cs.opencover.reportsPaths="TestResults/**/coverage.opencover.xml"
           dotnet build Sudolet.sln -c Release --no-restore --no-incremental --nologo
           dotnet test Sudolet.sln -c Release --no-build --nologo \
