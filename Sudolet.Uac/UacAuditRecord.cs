@@ -7,6 +7,10 @@ namespace Sudolet.Uac
 
     public sealed class UacAuditRecord
     {
+        public const string UnknownValue = "unknown";
+
+        private string? attribution;
+
         public string Type { get; set; } = "uac_audit";
 
         public int SchemaVersion { get; set; } = 1;
@@ -25,7 +29,8 @@ namespace Sudolet.Uac
 
         public string CommandLine { get; set; } = string.Empty;
 
-        public int CommandLineLength { get; set; }
+        /// <summary>Null when no command line was observed.</summary>
+        public int? CommandLineLength { get; set; }
 
         public string? CommandLineHmac { get; set; }
 
@@ -41,7 +46,12 @@ namespace Sudolet.Uac
 
         public string? ConsoleUserSid { get; set; }
 
-        public string Attribution { get; set; } = "console_session";
+        /// <summary>How the console user fields were obtained; unknown when none were resolved.</summary>
+        public string Attribution
+        {
+            get => this.attribution ?? (this.ConsoleUserName == null && this.ConsoleUserSid == null ? UnknownValue : "console_session");
+            set => this.attribution = value;
+        }
 
         public int? SessionId { get; set; }
 
@@ -49,7 +59,10 @@ namespace Sudolet.Uac
 
         public bool Enforced { get; set; }
 
-        public string WouldDecision { get; set; } = "prompt";
+        public string WouldDecision { get; set; } = UnknownValue;
+
+        /// <summary>Whether the elevation was approved. The 15028 signal does not say.</summary>
+        public string Outcome { get; set; } = UnknownValue;
 
         public string? MatchedRuleId { get; set; }
 
@@ -98,14 +111,15 @@ namespace Sudolet.Uac
                 "sourceVerified=" + (record.SourceVerified ? "true" : "false"),
                 "target=\"" + Sanitize(record.TargetPath, 512) + "\"",
                 "sha256=" + (record.Sha256 ?? "unavailable"),
-                "commandLineLength=" + record.CommandLineLength.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "commandLineLength=" + (record.CommandLineLength?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? UacAuditRecord.UnknownValue),
                 "commandLineHmac=" + (record.CommandLineHmac ?? "unavailable"),
                 "hashStatus=" + Sanitize(record.HashStatus, 32),
-                "publisher=\"" + Sanitize(record.Publisher ?? string.Empty, 256) + "\"",
+                "publisher=\"" + Sanitize(record.Publisher ?? UacAuditRecord.UnknownValue, 256) + "\"",
                 "attribution=" + Sanitize(record.Attribution, 32),
-                "consoleUser=\"" + Sanitize(record.ConsoleUserName ?? string.Empty, 256) + "\"",
+                "consoleUser=\"" + Sanitize(record.ConsoleUserName ?? UacAuditRecord.UnknownValue, 256) + "\"",
                 "session=" + (record.SessionId.HasValue ? record.SessionId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "unknown"),
                 "wouldDecision=" + Sanitize(record.WouldDecision, 32),
+                "outcome=" + Sanitize(record.Outcome, 32),
                 "matchedRule=\"" + Sanitize(record.MatchedRuleId ?? string.Empty, 100) + "\"",
                 "matchedRuleName=\"" + Sanitize(record.MatchedRuleName ?? string.Empty, 160) + "\"",
                 "reason=\"" + Sanitize(record.Reason ?? string.Empty, 128) + "\"");

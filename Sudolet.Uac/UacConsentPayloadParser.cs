@@ -6,15 +6,19 @@ namespace Sudolet.Uac
 
     public sealed class UacConsentRequest
     {
-        public UacConsentRequest(string targetPath, string commandLine)
+        public UacConsentRequest(string targetPath, string commandLine, bool commandLineObserved = true)
         {
             this.TargetPath = targetPath;
             this.CommandLine = commandLine;
+            this.CommandLineObserved = commandLineObserved;
         }
 
         public string TargetPath { get; }
 
         public string CommandLine { get; }
+
+        /// <summary>False when the payload had no command line and one was synthesized from the target.</summary>
+        public bool CommandLineObserved { get; }
     }
 
     /// <summary>
@@ -60,7 +64,7 @@ namespace Sudolet.Uac
 
                     if (fallback == null)
                     {
-                        fallback = new UacConsentRequest(targetPath, "\"" + targetPath + "\"");
+                        fallback = new UacConsentRequest(targetPath, "\"" + targetPath + "\"", commandLineObserved: false);
                     }
 
                     index++;
