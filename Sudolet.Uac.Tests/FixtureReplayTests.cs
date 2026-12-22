@@ -41,6 +41,7 @@ namespace Sudolet.Uac.Tests
                 {
                     Assert.False(string.IsNullOrWhiteSpace(provenance.GetProperty("osBuild").GetString()), "Real fixtures must record an OS build.");
                     Assert.False(string.IsNullOrWhiteSpace(provenance.GetProperty("sessionType").GetString()), "Real fixtures must record a session type.");
+                    Assert.False(string.IsNullOrWhiteSpace(provenance.GetProperty("capturedAtUtc").GetString()), "Real fixtures must record a UTC capture time.");
                 }
 
                 JsonElement expected = root.GetProperty("expected");

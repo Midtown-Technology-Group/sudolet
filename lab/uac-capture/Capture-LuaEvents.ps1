@@ -18,6 +18,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $sessionName = 'SudoletUacCapture'
 $providerGuid = '{93c05d69-51a3-485e-877f-1806a8731346}'
+# Microsoft-Windows-LUA uses high-bit 64-bit keywords; a 32-bit mask enables no events.
+$keywordMask = '0xFFFFFFFFFFFFFFFF'
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -39,7 +41,7 @@ if ($Action -eq 'Start') {
         throw "Refusing to overwrite existing capture: $etlPath"
     }
 
-    & logman.exe create trace $sessionName -p $providerGuid 0xFFFFFFFF 5 -o $etlPath -ets
+    & logman.exe create trace $sessionName -p $providerGuid $keywordMask 5 -o $etlPath -ets
     if ($LASTEXITCODE -ne 0) {
         throw "logman.exe create trace failed with exit code $LASTEXITCODE."
     }
