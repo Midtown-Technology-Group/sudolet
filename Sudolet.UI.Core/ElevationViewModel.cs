@@ -141,79 +141,16 @@ namespace Sudolet.UI.Core
             this.IsBusy = true;
             try
             {
-                if (this.settings.RequireAuthenticationForPrivileges)
+                (bool proceed, string reason) = await this.PromptForGrantAsync(cancellationToken);
+                if (!proceed)
                 {
-                    bool authenticated = await this.prompts.AuthenticateAsync(cancellationToken);
-                    if (!authenticated)
-                    {
-                        this.ShowError(UiStrings.AuthenticationCancelled);
-                        return;
-                    }
-                }
-
-                string? reason = await this.PromptForReasonIfNeededAsync(cancellationToken);
-                if (reason == null && this.settings.PromptForReason == ReasonPrompt.Required)
-                {
-                    this.ShowError(UiStrings.ReasonRequired);
                     return;
                 }
 
                 this.SetStatus(UiStrings.Granting, string.Empty);
-                ElevationStatus status = await this.client.AddUserToAdministratorsGroupAsync(reason ?? string.Empty, cancellationToken);
-                if (status == ElevationStatus.ReasonRequired)
-                {
-                    this.ShowError(UiStrings.ReasonRequired);
-                    return;
-                }
-
-                if (status == ElevationStatus.Denied)
-                {
-                    this.ShowError(UiStrings.ElevationDenied);
-                    return;
-                }
-
-                if (status == ElevationStatus.AlreadyAdmin)
-                {
-                    if (this.pendingLaunch == null)
-                    {
-                        this.ShowError(UiStrings.AlreadyAdmin);
-                        return;
-                    }
-
-                    if (await this.TryLaunchAsync(cancellationToken))
-                    {
-                        this.TargetLaunched?.Invoke(this, EventArgs.Empty);
-                    }
-
-                    return;
-                }
-
-                if (status != ElevationStatus.Granted)
-                {
-                    this.ShowError(UiStrings.GrantFailed);
-                    return;
-                }
-
-                bool inList = await this.client.UserIsInListAsync(cancellationToken);
-                this.IsAdministrator = inList;
-                this.UpdateDisplayText();
-                if (!inList)
-                {
-                    this.ShowError(UiStrings.GrantFailed);
-                    return;
-                }
-
-                if (this.pendingLaunch != null)
-                {
-                    if (await this.TryLaunchAsync(cancellationToken))
-                    {
-                        this.TargetLaunched?.Invoke(this, EventArgs.Empty);
-                    }
-
-                    return;
-                }
-
-                this.AdministratorGranted?.Invoke(this, EventArgs.Empty);
+                this.QueueLaunchTargetAudit();
+                ElevationStatus status = await this.client.AddUserToAdministratorsGroupAsync(reason, cancellationToken);
+                await this.CompleteGrantAsync(status, cancellationToken);
             }
             catch (Exception exception) when (IsServiceUnavailable(exception))
             {
@@ -227,6 +164,119 @@ namespace Sudolet.UI.Core
             {
                 this.IsBusy = false;
             }
+        }
+
+        private async Task<(bool Proceed, string Reason)> PromptForGrantAsync(CancellationToken cancellationToken)
+        {
+            if (this.settings.RequireAuthenticationForPrivileges)
+            {
+                bool authenticated = await this.prompts.AuthenticateAsync(cancellationToken);
+                if (!authenticated)
+                {
+                    this.ShowError(UiStrings.AuthenticationCancelled);
+                    return (false, string.Empty);
+                }
+            }
+
+            string? reason = await this.PromptForReasonIfNeededAsync(cancellationToken);
+            if (reason == null && this.settings.PromptForReason == ReasonPrompt.Required)
+            {
+                this.ShowError(UiStrings.ReasonRequired);
+                return (false, string.Empty);
+            }
+
+            return (true, reason ?? string.Empty);
+        }
+
+        private void QueueLaunchTargetAudit()
+        {
+            if (this.pendingLaunch == null)
+            {
+                return;
+            }
+
+            // Audit is advisory and deliberately concurrent with grant/launch: a slow or
+            // unavailable audit service must not delay or fail elevation.
+            _ = this.AuditLaunchTargetBestEffortAsync(this.pendingLaunch.TargetPath, CancellationToken.None);
+        }
+
+        private async Task AuditLaunchTargetBestEffortAsync(string targetPath, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await this.client.AuditLaunchTargetAsync(targetPath, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                System.Diagnostics.Debug.WriteLine("Launch target audit failed: " + exception.GetType().Name);
+            }
+        }
+
+        private async Task CompleteGrantAsync(ElevationStatus status, CancellationToken cancellationToken)
+        {
+            if (status == ElevationStatus.ReasonRequired)
+            {
+                this.ShowError(UiStrings.ReasonRequired);
+                return;
+            }
+
+            if (status == ElevationStatus.Denied)
+            {
+                this.ShowError(UiStrings.ElevationDenied);
+                return;
+            }
+
+            if (status == ElevationStatus.AlreadyAdmin)
+            {
+                await this.HandleAlreadyAdminAsync(cancellationToken);
+                return;
+            }
+
+            if (status != ElevationStatus.Granted)
+            {
+                this.ShowError(UiStrings.GrantFailed);
+                return;
+            }
+
+            bool inList = await this.client.UserIsInListAsync(cancellationToken);
+            this.IsAdministrator = inList;
+            this.UpdateDisplayText();
+            if (!inList)
+            {
+                this.ShowError(UiStrings.GrantFailed);
+                return;
+            }
+
+            await this.LaunchOrNotifyGrantedAsync(cancellationToken);
+        }
+
+        private async Task HandleAlreadyAdminAsync(CancellationToken cancellationToken)
+        {
+            if (this.pendingLaunch == null)
+            {
+                this.ShowError(UiStrings.AlreadyAdmin);
+                return;
+            }
+
+            if (await this.TryLaunchAsync(cancellationToken))
+            {
+                this.TargetLaunched?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        private async Task LaunchOrNotifyGrantedAsync(CancellationToken cancellationToken)
+        {
+            if (this.pendingLaunch != null)
+            {
+                if (await this.TryLaunchAsync(cancellationToken))
+                {
+                    this.TargetLaunched?.Invoke(this, EventArgs.Empty);
+                }
+
+                return;
+            }
+
+            this.AdministratorGranted?.Invoke(this, EventArgs.Empty);
         }
 
         [RelayCommand(CanExecute = nameof(CanRemove))]

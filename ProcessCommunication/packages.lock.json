@@ -63,6 +63,15 @@
           "LsaLogonSessions": "[3.0.0, )"
         }
       },
+      "sudolet.policy": {
+        "type": "Project"
+      },
+      "sudolet.targeting": {
+        "type": "Project",
+        "dependencies": {
+          "Sudolet.Policy": "[3.0.0, )"
+        }
+      },
       "userlist": {
         "type": "Project",
         "dependencies": {

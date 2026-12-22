@@ -26,12 +26,21 @@ driver work is gated by [ADR 0001](adr/0001-kernel-driver-gate.md).
 - Done: `SudoletUI.exe --run <path> [args...]` parser and launch-after-grant flow
   for `.exe`, `.msi`, `.bat`, `.cmd`; `ILauncher` abstraction, command-line tests,
   and `runas` launch via `ShellExecute`/`msiexec`/`cmd`. Target path validator and
-  SHA-256 helper exist in `Sudolet.Targeting`.
-- Remaining: register shell verbs for the four file types; move target hashing and
-  audit logging into the service (under client impersonation for file access);
-  add publisher certificate inspection; add audit-only allow/deny policy keyed by
-  publisher, path, and SHA-256. Real enforcement needs Milestone 4 token
-  elevation rather than group membership.
+  SHA-256 helper exist in `Sudolet.Targeting`; shell verbs are registered by
+  `packaging/Register-SudoletShellVerbs.ps1`.
+- Done: service-side audit-only target inspection and policy logging keyed by
+  canonical path, SHA-256, publisher, and signer thumbprint, using the W3
+  handle inspector (caller-token file open, retained-handle hash, and
+  path+handle WinVerifyTrust after revert) and existing `Sudolet.Policy` rules.
+  The UI queues audit without awaiting it so service latency cannot delay or
+  block grant/launch; audit is authorized and rate-limited before any
+  inspection/write, failure stays `unknown`, and all decisions remain
+  `enforced=false`.
+- Remaining: register shell verbs through the MSI/installer lifecycle; enforce
+  allow/deny policy on launch. Real enforcement needs Milestone 4 token elevation
+  rather than group membership. Residual publisher metadata path-based extraction,
+  uncancelable OS-call bounds, and Windows integration/VM validation are tracked
+  in `docs/ARCHITECTURE.md`.
 - Note: adding the user to Administrators does not change the current logon
   token. The `runas` prompt is a credential prompt where the user may need to
   type their own password; passwordless Windows Hello/SSO users cannot complete

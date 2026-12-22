@@ -1,13 +1,23 @@
 namespace Sudolet.Targeting
 {
     using System;
+    using System.Diagnostics.CodeAnalysis;
     using System.IO;
     using System.Security.Cryptography;
+    using System.Threading;
     using Microsoft.Win32.SafeHandles;
 
     public static class TargetIdentityInspector
     {
+        public const long MaximumHashedFileBytes = 512L * 1024 * 1024;
+        private const string TargetUnreadable = "target_unreadable";
+
         public static bool TryInspectFile(string? path, out TargetIdentityResult? result, out string error)
+        {
+            return TryInspectFile(path, CancellationToken.None, out result, out error);
+        }
+
+        public static bool TryInspectFile(string? path, CancellationToken cancellationToken, out TargetIdentityResult? result, out string error)
         {
             result = null;
             if (!TargetPathValidator.TryNormalize(path, out string normalizedPath, out error))
@@ -15,15 +25,19 @@ namespace Sudolet.Targeting
                 return false;
             }
 
-            return TryInspectNormalizedPath(normalizedPath, pathToOpen => File.OpenHandle(pathToOpen, FileMode.Open, FileAccess.Read, FileShare.Read), TargetIdentityPlatform.Default, out result, out error);
+            try
+            {
+                using SafeFileHandle handle = File.OpenHandle(normalizedPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return TryInspectOpenedFile(normalizedPath, handle, cancellationToken, out result, out error);
+            }
+            catch (Exception exception) when (IsFileAccessException(exception))
+            {
+                error = TargetUnreadable;
+                return false;
+            }
         }
 
-        internal static bool TryInspectNormalizedPath(
-            string normalizedPath,
-            Func<string, SafeFileHandle> openHandle,
-            ITargetIdentityPlatform platform,
-            out TargetIdentityResult? result,
-            out string error)
+        public static bool TryInspectOpenedFile(string normalizedPath, SafeFileHandle handle, CancellationToken cancellationToken, out TargetIdentityResult? result, out string error)
         {
             result = null;
             error = string.Empty;
@@ -33,90 +47,199 @@ namespace Sudolet.Targeting
                 return false;
             }
 
-            if (openHandle == null)
+            ArgumentNullException.ThrowIfNull(handle);
+            return InspectOpenedFileCore(normalizedPath, handle, TargetIdentityPlatform.Default, cancellationToken, out result, out error);
+        }
+
+        internal static bool TryInspectNormalizedPath(
+            string normalizedPath,
+            Func<string, SafeFileHandle> openHandle,
+            ITargetIdentityPlatform platform,
+            out TargetIdentityResult? result,
+            out string error,
+            CancellationToken cancellationToken = default)
+        {
+            result = null;
+            error = string.Empty;
+            if (string.IsNullOrWhiteSpace(normalizedPath))
             {
-                throw new ArgumentNullException(nameof(openHandle));
+                error = "path_required";
+                return false;
             }
 
-            if (platform == null)
-            {
-                throw new ArgumentNullException(nameof(platform));
-            }
+            ArgumentNullException.ThrowIfNull(openHandle);
+            ArgumentNullException.ThrowIfNull(platform);
 
             try
             {
                 using SafeFileHandle handle = openHandle(normalizedPath);
-                if (handle.IsInvalid)
-                {
-                    error = "target_unreadable";
-                    return false;
-                }
-
-                if (!platform.TryResolveFileIdentity(handle, normalizedPath, out TargetFileIdentity? identity, out string identityError))
-                {
-                    error = string.IsNullOrWhiteSpace(identityError) ? "target_identity_unavailable" : identityError;
-                    return false;
-                }
-
-                if (identity == null || string.IsNullOrWhiteSpace(identity.CanonicalPath))
-                {
-                    error = "target_identity_unavailable";
-                    return false;
-                }
-
-                string sha256;
-                try
-                {
-                    sha256 = ComputeSha256(handle);
-                }
-                catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is NotSupportedException)
-                {
-                    error = "target_unreadable";
-                    return false;
-                }
-
-                PublisherVerificationResult publisher = platform.VerifyPublisher(handle, identity.CanonicalPath, sha256)
-                    ?? new PublisherVerificationResult(TargetPublisherStatus.Unavailable, error: "publisher_inspection_unavailable");
-                if (!Enum.IsDefined(typeof(TargetPublisherStatus), publisher.Status) || publisher.Status == TargetPublisherStatus.Unknown)
-                {
-                    publisher = new PublisherVerificationResult(TargetPublisherStatus.Unavailable, error: "publisher_inspection_unavailable");
-                }
-
-                result = new TargetIdentityResult(
-                    normalizedPath,
-                    identity.CanonicalPath,
-                    identity.FileId,
-                    handleLength(handle),
-                    sha256,
-                    publisher);
-                return true;
+                return InspectOpenedFileCore(normalizedPath, handle, platform, cancellationToken, out result, out error);
             }
-            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is NotSupportedException || exception is ArgumentException)
+            catch (OperationCanceledException)
             {
-                error = "target_unreadable";
+                error = "target_timeout";
+                return false;
+            }
+            catch (Exception exception) when (IsFileAccessException(exception))
+            {
+                error = TargetUnreadable;
                 return false;
             }
         }
 
-        private static long handleLength(SafeFileHandle handle)
+        private static bool InspectOpenedFileCore(
+            string normalizedPath,
+            SafeFileHandle handle,
+            ITargetIdentityPlatform platform,
+            CancellationToken cancellationToken,
+            out TargetIdentityResult? result,
+            out string error)
+        {
+            result = null;
+            if (handle.IsInvalid)
+            {
+                error = TargetUnreadable;
+                return false;
+            }
+
+            try
+            {
+                if (!TryResolveIdentity(handle, normalizedPath, platform, out TargetFileIdentity? identity, out error))
+                {
+                    return false;
+                }
+
+                long length = GetHandleLength(handle);
+                if (length < 0)
+                {
+                    error = TargetUnreadable;
+                    return false;
+                }
+
+                if (length > MaximumHashedFileBytes)
+                {
+                    error = "target_too_large";
+                    return false;
+                }
+
+                if (!TryComputeHash(handle, cancellationToken, out string sha256, out error))
+                {
+                    return false;
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                PublisherVerificationResult publisher = NormalizePublisher(platform.VerifyPublisher(handle, identity.CanonicalPath, sha256));
+                result = new TargetIdentityResult(
+                    normalizedPath,
+                    identity.CanonicalPath,
+                    identity.FileId,
+                    length,
+                    sha256,
+                    publisher);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                error = "target_timeout";
+                return false;
+            }
+            catch (Exception exception) when (IsFileAccessException(exception))
+            {
+                error = TargetUnreadable;
+                return false;
+            }
+        }
+
+        private static bool TryResolveIdentity(
+            SafeFileHandle handle,
+            string normalizedPath,
+            ITargetIdentityPlatform platform,
+            [NotNullWhen(true)] out TargetFileIdentity? identity,
+            out string error)
+        {
+            identity = null;
+            error = string.Empty;
+            if (!platform.TryResolveFileIdentity(handle, normalizedPath, out identity, out string identityError))
+            {
+                error = string.IsNullOrWhiteSpace(identityError) ? "target_identity_unavailable" : identityError;
+                return false;
+            }
+
+            if (identity == null || string.IsNullOrWhiteSpace(identity.CanonicalPath))
+            {
+                error = "target_identity_unavailable";
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool TryComputeHash(SafeFileHandle handle, CancellationToken cancellationToken, out string sha256, out string error)
+        {
+            sha256 = string.Empty;
+            error = string.Empty;
+            try
+            {
+                sha256 = ComputeSha256(handle, cancellationToken);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                error = "target_timeout";
+                return false;
+            }
+            catch (Exception exception) when (IsFileAccessException(exception))
+            {
+                error = TargetUnreadable;
+                return false;
+            }
+        }
+
+        private static PublisherVerificationResult NormalizePublisher(PublisherVerificationResult? publisher)
+        {
+            if (publisher == null
+                || !Enum.IsDefined(publisher.Status)
+                || publisher.Status == TargetPublisherStatus.Unknown)
+            {
+                return new PublisherVerificationResult(TargetPublisherStatus.Unavailable, error: "publisher_inspection_unavailable");
+            }
+
+            return publisher;
+        }
+
+        private static long GetHandleLength(SafeFileHandle handle)
         {
             try
             {
                 return RandomAccess.GetLength(handle);
             }
-            catch (Exception exception) when (exception is IOException || exception is NotSupportedException)
+            catch (Exception exception) when (IsFileAccessException(exception))
             {
-                return 0;
+                return -1;
             }
         }
 
+        private static bool IsFileAccessException(Exception exception)
+        {
+            return exception is IOException
+                || exception is UnauthorizedAccessException
+                || exception is NotSupportedException
+                || exception is ArgumentException;
+        }
+
         internal static string ComputeSha256(SafeFileHandle handle)
+        {
+            return ComputeSha256(handle, CancellationToken.None);
+        }
+
+        internal static string ComputeSha256(SafeFileHandle handle, CancellationToken cancellationToken)
         {
             using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             byte[] buffer = new byte[64 * 1024];
             long offset = 0;
             while (true)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 int read = RandomAccess.Read(handle, buffer, offset);
                 if (read == 0)
                 {

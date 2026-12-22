@@ -1,9 +1,11 @@
 namespace Sudolet.Targeting.Tests
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Security.Cryptography;
     using System.Text;
+    using System.Threading;
     using Microsoft.Win32.SafeHandles;
     using Xunit;
 
@@ -222,6 +224,144 @@ namespace Sudolet.Targeting.Tests
             {
                 File.Delete(path);
             }
+        }
+
+        [Fact]
+        public void Cancellation_stops_hashing_and_reports_timeout()
+        {
+            string path = CreateTempFile("sudolet-cancelled");
+            try
+            {
+                FakePlatform platform = new FakePlatform(@"C:\Canonical\tool.exe", "00112233:1", new PublisherVerificationResult(TargetPublisherStatus.Trusted));
+                using CancellationTokenSource cancellation = new CancellationTokenSource();
+                cancellation.Cancel();
+                bool ok = TargetIdentityInspector.TryInspectNormalizedPath(
+                    path,
+                    p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read),
+                    platform,
+                    out TargetIdentityResult? result,
+                    out string error,
+                    cancellation.Token);
+
+                Assert.False(ok);
+                Assert.Null(result);
+                Assert.Equal("target_timeout", error);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Already_canceled_opener_reports_timeout_through_outer_guard()
+        {
+            FakePlatform platform = new FakePlatform(@"C:\Canonical\tool.exe", "00112233:1", new PublisherVerificationResult(TargetPublisherStatus.Trusted));
+            using CancellationTokenSource cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            bool ok = TargetIdentityInspector.TryInspectNormalizedPath(
+                @"C:\Tools\app.exe",
+                _ => throw new OperationCanceledException(cancellation.Token),
+                platform,
+                out TargetIdentityResult? result,
+                out string error,
+                cancellation.Token);
+
+            Assert.False(ok);
+            Assert.Null(result);
+            Assert.Equal("target_timeout", error);
+        }
+
+        [Fact]
+        public void Rejects_handle_larger_than_512_mb_after_opening()
+        {
+            string path = CreateTempFile("sudolet-large");
+            try
+            {
+                using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Write))
+                {
+                    stream.SetLength(TargetIdentityInspector.MaximumHashedFileBytes + 1);
+                }
+
+                FakePlatform platform = new FakePlatform(@"C:\Canonical\large.exe", "00112233:1", new PublisherVerificationResult(TargetPublisherStatus.Unsigned));
+                bool ok = TargetIdentityInspector.TryInspectNormalizedPath(
+                    path,
+                    p => File.OpenHandle(p, FileMode.Open, FileAccess.Read, FileShare.Read),
+                    platform,
+                    out TargetIdentityResult? result,
+                    out string error);
+
+                Assert.False(ok);
+                Assert.Null(result);
+                Assert.Equal("target_too_large", error);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Public_opened_file_entrypoint_validates_arguments_and_handles()
+        {
+            Assert.False(TargetIdentityInspector.TryInspectOpenedFile(" ", new SafeFileHandle(new IntPtr(-1), false), CancellationToken.None, out TargetIdentityResult? result, out string error));
+            Assert.Null(result);
+            Assert.Equal("path_required", error);
+
+            using SafeFileHandle invalid = new SafeFileHandle(new IntPtr(-1), false);
+            Assert.Throws<ArgumentNullException>(() => TargetIdentityInspector.TryInspectOpenedFile(@"C:\Tools\app.exe", null!, CancellationToken.None, out _, out _));
+            Assert.False(TargetIdentityInspector.TryInspectOpenedFile(@"C:\Tools\app.exe", invalid, CancellationToken.None, out result, out error));
+            Assert.Equal("target_unreadable", error);
+
+            Assert.False(TargetIdentityInspector.TryInspectFile(@"\\server\share\app.exe", out result, out error));
+            Assert.Equal("unc_or_device_path", error);
+        }
+
+        [Fact]
+        public void Windows_entrypoint_verifies_signed_binary_with_path_and_handle()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            string systemDirectory = Environment.SystemDirectory;
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string[] candidates =
+            {
+                Path.Combine(systemDirectory, "cmd.exe"),
+                Path.Combine(systemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+                Path.Combine(systemDirectory, "notepad.exe"),
+                Path.Combine(programFiles, "dotnet", "dotnet.exe"),
+                Path.Combine(programFiles, "PowerShell", "7", "pwsh.exe"),
+            };
+
+            List<string> observed = new List<string>();
+            foreach (string candidate in candidates)
+            {
+                if (!File.Exists(candidate))
+                {
+                    continue;
+                }
+
+                bool ok = TargetIdentityInspector.TryInspectFile(candidate, out TargetIdentityResult? result, out string error);
+                Assert.True(ok, candidate + ": " + error);
+                Assert.NotNull(result);
+                observed.Add(candidate + "=" + result!.PublisherStatus);
+                if (result.PublisherStatus == TargetPublisherStatus.Trusted)
+                {
+                    Assert.False(string.IsNullOrWhiteSpace(result.Publisher));
+                    Assert.False(string.IsNullOrWhiteSpace(result.SignerThumbprint));
+                    return;
+                }
+
+                if (result.PublisherStatus == TargetPublisherStatus.CatalogSigned)
+                {
+                    return;
+                }
+            }
+
+            Assert.Fail("No signed candidate verified; observed: " + string.Join(", ", observed));
         }
 
         [Fact]

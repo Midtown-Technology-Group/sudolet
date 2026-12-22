@@ -10,6 +10,8 @@
     <ProjectReference Include="..\LsaLogonSessions\LsaLogonSessions.csproj" />
     <ProjectReference Include="..\Settings\Settings.csproj" />
     <ProjectReference Include="..\UserList\UserList.csproj" />
+    <ProjectReference Include="..\Sudolet.Policy\Sudolet.Policy.csproj" />
+    <ProjectReference Include="..\Sudolet.Targeting\Sudolet.Targeting.csproj" />
     <PackageReference Include="System.DirectoryServices.AccountManagement" Version="10.0.0" />
   </ItemGroup>
 </Project>

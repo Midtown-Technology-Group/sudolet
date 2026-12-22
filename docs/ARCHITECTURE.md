@@ -87,10 +87,46 @@ the user must click Launch. The UI passes the main window handle to
 
 `packaging/Register-SudoletShellVerbs.ps1` registers per-type "Run with Sudolet"
 verbs for `.exe`, `.msi`, `.bat`, and `.cmd` (and unregisters with `-Uninstall`)
-until the MSI owns this. The launcher currently runs in the unprivileged UI
-process. Service-side target hashing (`TargetInspector` exists but is not wired
-to the pipe yet), publisher checks, audit logging, and policy enforcement are
-pending.
+until the MSI owns this. The launcher runs in the unprivileged UI process.
+Before requesting the grant, the UI queues the target path to the service's
+`AuditLaunchTarget` pipe method asynchronously/concurrently and does not await
+it, so a slow or unavailable audit service cannot delay or fail grant/launch;
+audit may be incomplete if the UI exits or the service is unavailable. The
+service validates the captured interactive local caller and local authorization
+policy before any file inspection or audit write, then applies in-memory rate
+limits (10 requests/minute per caller SID, 30/minute global, 256 tracked callers;
+SID keys are never logged). Inspection runs on a bounded worker pool (4
+concurrent, 5 s timeout): the worker duplicates the client pipe handle,
+impersonates the caller only to validate and open the target (respecting caller
+file ACLs), reverts fail-fast, then hashes and verifies as SYSTEM. Before
+policy/audit work the handler re-asserts service identity and checks that no
+thread impersonation token remains. The actual opened handle is checked against
+the 512 MB limit before hashing, paths are capped at 512 characters, and
+missing/degraded evidence stays `unknown`. Failed inspections are not passed to
+policy evaluation (`wouldDecision=unknown`, `reason=inspection_failed`).
+WinVerifyTrust receives both the canonical path (required by the API) and the
+retained handle opened with `FileShare.Read`, which denies write/delete sharing
+and pins the file object for the trust check; it runs after revert as SYSTEM and
+supports catalog lookup through the path. Signer certificate metadata extraction
+still reads the handle-derived canonical path as SYSTEM (documented residual
+limitation below). Successful inspections evaluate the existing `Sudolet.Policy`
+rules by canonical path, SHA-256, and trusted publisher/thumbprint with
+`enforced=false`; native Windows UAC is unchanged.
+Audit records are written as Event ID 204 (`launch_audit=1` plus compact JSON),
+which `ApplicationLog` forwards to configured syslog, and to protected
+`%ProgramData%\Sudolet\launch-audit.jsonl` (active file plus up to five 5 MB
+backups; local-only). Audit file I/O holds a dedicated audit-write lock, not
+`EncryptedSettings.SyncRoot`; only the brief `EnsureSecureStorage` verification
+may take the membership lock. Write failures are counted and logged at most once
+per minute through counters available from
+`AdminGroupPipeServer.GetLaunchAuditHealth` (internal/server API, not yet wired
+into the Service Event Log health reporter); the pipe returns `Result=false` if
+neither sink accepted the record. Target/canonical paths, hash, publisher, and
+thumbprint may contain usernames or personal path segments and are exposed in
+local Event Log and configured syslog; audit log access is sensitive.
+Uncancelable OS calls (file open/WinVerifyTrust) may outlive the timeout on a
+bounded worker, but impersonation is always reverted in `finally` (fail-fast on
+failure) and service stop cancels queued work.
 
 Important limitation: adding the user to Administrators does not change the
 current logon token, so `runas` still raises a Windows UAC credential prompt.
@@ -143,9 +179,22 @@ a service-created elevated token is the longer-term design (Milestone 4).
   continues.
 - MSI packaging, service installation, Event Log source creation, code signing,
   and release automation are not yet rebuilt for Sudolet/.NET 10.
-- Shell launcher MVP is limited to `--run` parsing/validation and `runas`
-  launch in the UI. Shell-verb registration, service-side target hashing/audit,
-  publisher checks, and policy enforcement are not yet implemented.
+- Shell launcher MVP is limited to `--run` parsing/validation, `runas` launch,
+  shell-verb registration, and service-side audit-only target inspection/policy
+  logging. Policy enforcement is still not implemented (Milestone 4); publisher
+  inspection is audit metadata only and does not authorize a target.
+- Launcher audit residual limitations: trust is verified with WinVerifyTrust on
+  the canonical path plus the retained share-pinned handle, and catalog lookup is
+  supported through that path, but signer certificate metadata extraction still
+  reopens the handle-derived canonical path as SYSTEM, so metadata is not strictly
+  handle-only. File open and WinVerifyTrust calls cannot be force-cancelled; the
+  5 s timeout bounds pipe handling, and the four-worker cap bounds stuck calls.
+  Windows integration tests extend coverage for authorization denial, caller-token
+  access, concurrency/rate limiting (including global cap and JSONL rotation),
+  both-sinks-fail results, and clean service-identity checks; Windows CI/VM
+  evidence remains separate and Linux runs skip them. Invalid-signature publisher
+  fixtures remain unverified; catalog/signed behavior is checked against the
+  Windows system binary fixture where available.
 - UAC audit mode (`Service/Uac`, `Sudolet.Uac`, `Sudolet.Policy`) is opt-in
   (`UAC Audit Enabled=1`, default off pending real VM capture fixture), observes
   Appinfo-verified Microsoft-Windows-LUA ETW event 15028 read-only, and evaluates

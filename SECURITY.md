@@ -18,8 +18,11 @@ source.
 ## Security model
 
 - The UI runs as the invoking standard user and has no elevated code paths.
-- The service runs as `LocalSystem`; it exposes only four admin-group methods over
-  the local named pipe `Sudolet.AdminGroup`.
+- The service runs as `LocalSystem`; it exposes admin-group methods and an
+  audit-only target-inspection method over the local named pipe
+  `Sudolet.AdminGroup`. `AuditLaunchTarget` checks the captured interactive
+  local caller and local authorization policy before inspection or audit writes,
+  and applies per-caller/global in-memory rate limits (SID keys are not logged).
 - The pipe is restricted to interactive local logons (remote-interactive
   `S-1-5-14` tokens are rejected). The remote UI/TCP feature from Make Me Admin
   has been removed.
@@ -48,8 +51,32 @@ source.
   block or replace native UAC. UAC brokering/elevation is not implemented.
 - The `--run` launcher validates local targets, rejects unsafe batch arguments
   and environment-derived `cmd`/`msiexec` paths, shows the full resolved command,
-  and launches through `ShellExecuteEx("runas")` owned by the main window. Service-
-  side target hashing/audit, publisher checks, and policy enforcement are still
-  pending; mapped drives/short names/junctions are not canonicalized yet.
+  and launches through `ShellExecuteEx("runas")` owned by the main window. The UI
+  starts the service audit request concurrently/without awaiting it, so audit is
+  advisory and cannot delay or block grant/launch; an audit may be dropped if the
+  UI exits or the service is slow. The service performs bounded audit-only target
+  inspection: it opens the target under captured caller impersonation on a
+  bounded worker, reverts and re-checks service identity fail-fast, enforces the
+  512 MB limit on the opened handle, hashes the retained handle, and runs
+  WinVerifyTrust as SYSTEM with both the canonical path and the retained handle
+  (opened `FileShare.Read` to pin the file object; catalog lookup uses the path).
+  Policy decisions are logged with `enforced=false`; failed inspections are
+  recorded as unknown without policy evaluation. Policy enforcement is still
+  pending. Residual limitations: signer certificate metadata extraction still
+  reopens the handle-derived canonical path as SYSTEM; uncancelable OS
+  open/WinVerifyTrust calls can outlive the 5 s timeout while remaining bounded by
+  the four-worker cap and finally-revert behavior.
+- Launch audit Event ID 204 is written to the local Application Event Log and
+  forwarded by `ApplicationLog` to configured syslog. The compact JSON includes
+  target/canonical paths, SHA-256, publisher, signer thumbprint, decision, and
+  rule metadata; raw command lines and caller identity are not recorded. The
+  protected `%ProgramData%\Sudolet\launch-audit.jsonl` file keeps the active file
+  plus up to five 5 MB backups and is local-only. Target/canonical paths and
+  publisher metadata can contain usernames or personal path segments, so Event
+  Log, syslog, and JSONL access are all sensitive.
+- Launch audit health counters are available through
+  `AdminGroupPipeServer.GetLaunchAuditHealth` (internal/server API) and
+  rate-limited failure messages are logged; they are not yet wired into the
+  service Event Log health reporter.
 - The service event log and syslog forwarding may include usernames and request
   reasons; treat log access as sensitive.

@@ -68,11 +68,15 @@ namespace Sudolet.Targeting
 
         public PublisherVerificationResult VerifyPublisher(SafeFileHandle handle, string canonicalPath, string sha256)
         {
-            int result = VerifyFileSignature(canonicalPath);
+            int result = VerifyFileSignature(handle, canonicalPath);
             if (result == 0)
             {
                 try
                 {
+                    // WinVerifyTrust requires pcwszFilePath even when hFile is supplied.
+                    // The retained handle was opened with FileShare.Read (denying write/delete)
+                    // on the canonical path derived from that same handle, pinning the object
+                    // for the trust check; signer metadata extraction still reopens the path.
 #pragma warning disable SYSLIB0057 // Win32 signed-PE certificate extraction; no portable replacement exists for CreateFromSignedFile.
                     using X509Certificate certificate = X509Certificate.CreateFromSignedFile(canonicalPath);
 #pragma warning restore SYSLIB0057
@@ -104,17 +108,19 @@ namespace Sudolet.Targeting
             return new PublisherVerificationResult(TargetPublisherStatus.InvalidSignature, error: "invalid_signature");
         }
 
-        private static int VerifyFileSignature(string canonicalPath)
+        private static int VerifyFileSignature(SafeFileHandle handle, string canonicalPath)
         {
             IntPtr fileInfoPtr = IntPtr.Zero;
             IntPtr trustDataPtr = IntPtr.Zero;
+            bool addedReference = false;
             try
             {
+                handle.DangerousAddRef(ref addedReference);
                 WinTrustFileInfo fileInfo = new WinTrustFileInfo
                 {
                     cbStruct = (uint)Marshal.SizeOf<WinTrustFileInfo>(),
                     pcwszFilePath = canonicalPath,
-                    hFile = IntPtr.Zero,
+                    hFile = handle.DangerousGetHandle(), // NOSONAR: AddRef keeps the retained handle alive for the synchronous WinVerifyTrust call.
                     pgKnownSubject = IntPtr.Zero,
                 };
                 fileInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<WinTrustFileInfo>());
@@ -143,6 +149,11 @@ namespace Sudolet.Targeting
             }
             finally
             {
+                if (addedReference)
+                {
+                    handle.DangerousRelease();
+                }
+
                 if (trustDataPtr != IntPtr.Zero)
                 {
                     Marshal.FreeHGlobal(trustDataPtr);
@@ -150,6 +161,7 @@ namespace Sudolet.Targeting
 
                 if (fileInfoPtr != IntPtr.Zero)
                 {
+                    Marshal.DestroyStructure<WinTrustFileInfo>(fileInfoPtr);
                     Marshal.FreeHGlobal(fileInfoPtr);
                 }
             }
@@ -181,8 +193,12 @@ namespace Sudolet.Targeting
         private struct WinTrustFileInfo
         {
             public uint cbStruct;
+
+            [MarshalAs(UnmanagedType.LPWStr)]
             public string? pcwszFilePath;
+
             public IntPtr hFile;
+
             public IntPtr pgKnownSubject;
         }
 
