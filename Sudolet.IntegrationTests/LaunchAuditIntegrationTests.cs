@@ -355,20 +355,28 @@ namespace Sudolet.IntegrationTests
 
         private static JsonElement ReadLastAuditRecord(string auditFile, string expectedText)
         {
+            List<string> observed = new List<string>();
             foreach (string candidate in File.ReadAllLines(auditFile).Reverse())
             {
                 using JsonDocument document = JsonDocument.Parse(candidate);
                 JsonElement root = document.RootElement;
+                string? targetPath = root.TryGetProperty("targetPath", out JsonElement pathElement) ? pathElement.GetString() : null;
+                string? hashStatus = root.TryGetProperty("hashStatus", out JsonElement hashElement) ? hashElement.GetString() : null;
                 bool matched = expectedText == "unsupported_path"
-                    ? string.Equals(root.GetProperty("hashStatus").GetString(), "unsupported_path", StringComparison.OrdinalIgnoreCase)
-                    : string.Equals(root.GetProperty("targetPath").GetString(), expectedText, StringComparison.OrdinalIgnoreCase);
+                    ? string.Equals(hashStatus, "unsupported_path", StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(targetPath, expectedText, StringComparison.OrdinalIgnoreCase);
                 if (matched)
                 {
                     return root.Clone();
                 }
+
+                if (observed.Count < 5)
+                {
+                    observed.Add((targetPath ?? "<missing>") + ":" + (hashStatus ?? "<missing>"));
+                }
             }
 
-            throw new InvalidOperationException("No matching launch audit record was found.");
+            throw new InvalidOperationException("No matching launch audit record for '" + expectedText + "'; observed tail: " + string.Join(" | ", observed));
         }
 
         private static void RunWithRetry(Action action)
