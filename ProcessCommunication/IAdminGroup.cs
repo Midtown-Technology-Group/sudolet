@@ -20,5 +20,7 @@ namespace Sudolet
         bool UserIsInList();
 
         bool UserIsAuthorizedLocally();
+
+        bool AuditLaunchTarget(string targetPath);
     }
 }

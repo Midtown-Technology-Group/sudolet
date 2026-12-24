@@ -26,12 +26,21 @@ driver work is gated by [ADR 0001](adr/0001-kernel-driver-gate.md).
 - Done: `SudoletUI.exe --run <path> [args...]` parser and launch-after-grant flow
   for `.exe`, `.msi`, `.bat`, `.cmd`; `ILauncher` abstraction, command-line tests,
   and `runas` launch via `ShellExecute`/`msiexec`/`cmd`. Target path validator and
-  SHA-256 helper exist in `Sudolet.Targeting`.
-- Remaining: register shell verbs for the four file types; move target hashing and
-  audit logging into the service (under client impersonation for file access);
-  add publisher certificate inspection; add audit-only allow/deny policy keyed by
-  publisher, path, and SHA-256. Real enforcement needs Milestone 4 token
-  elevation rather than group membership.
+  SHA-256 helper exist in `Sudolet.Targeting`; shell verbs are registered by
+  `packaging/Register-SudoletShellVerbs.ps1`.
+- Done: service-side audit-only target inspection and policy logging keyed by
+  canonical path, SHA-256, publisher, and signer thumbprint, using the W3
+  handle inspector (caller-token file open, retained-handle hash, and
+  path+handle WinVerifyTrust after revert) and existing `Sudolet.Policy` rules.
+  The UI queues audit without awaiting it so service latency cannot delay or
+  block grant/launch; audit is authorized and rate-limited before any
+  inspection/write, failure stays `unknown`, and all decisions remain
+  `enforced=false`.
+- Remaining: register shell verbs through the MSI/installer lifecycle; enforce
+  allow/deny policy on launch. Real enforcement needs Milestone 4 token elevation
+  rather than group membership. Residual publisher metadata path-based extraction,
+  uncancelable OS-call bounds, and Windows integration/VM validation are tracked
+  in `docs/ARCHITECTURE.md`.
 - Note: adding the user to Administrators does not change the current logon
   token. The `runas` prompt is a credential prompt where the user may need to
   type their own password; passwordless Windows Hello/SSO users cannot complete
@@ -40,14 +49,17 @@ driver work is gated by [ADR 0001](adr/0001-kernel-driver-gate.md).
 
 ## Milestone 3: UAC audit mode (MVP in progress)
 - Done: SYSTEM ETW watcher for `Microsoft-Windows-LUA` event 15028 with bounded
-  channel/worker, payload parser, SHA-256 inspection, JSON audit rules (path/hash;
-  publisher fields pending), Application Event Log 201 (redacted command line),
-  protected `uac-audit.jsonl`, ETW session CI check, and Sudolet-branded consent
-  preview (`--uac-preview` / rendered PNG artifact).
-- Default disabled/opt-in until real Win11/Server 2025 interactive capture
-  fixture is validated; Appinfo PID source verification, timeout-isolated
-  hashing, keyed HMAC, manifest CI check, and rendered preview artifacts done.
-- Deferred: WinVerifyTrust publisher/thumbprint extraction, kernel
+  channel/worker, payload parser, W3 single-handle canonical path/SHA-256 and
+  Authenticode publisher/thumbprint inspection, JSON audit rules (path/hash and
+  trusted publisher/thumbprint), Application Event Log 201 (redacted command
+  line), protected `uac-audit.jsonl`, ETW session CI check, and Sudolet-branded
+  consent preview (`--uac-preview` / rendered PNG artifact).
+- Default disabled/opt-in until the remaining VM matrix (Administrator
+  Protection, RDP, Server 2025) is validated; real Win11 15028 fixtures,
+  Appinfo PID source verification, timeout-isolated inspection, keyed HMAC,
+  manifest CI check, and rendered preview artifacts done.
+- Deferred: signer certificate metadata extraction still reopens the
+  handle-derived canonical path as SYSTEM (trust uses path+handle), kernel
   `consent.exe` correlation/outcome (elevated/cancelled) and requester-session
   attribution, kernel/Elevated-start fallback, audit activity viewer/pipe API,
   Administrator Protection 15031/15032 validation (Windows 11), and Windows

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "synthetic-15028-msi-install",
+  "eventId": 15028,
+  "scenario": "interactive_msi_request",
+  "provenance": {
+    "kind": "synthetic",
+    "source": "constructed from documented event 15028 UTF-16LE layout",
+    "osBuild": null,
+    "sessionType": null,
+    "capturedAtUtc": null
+  },
+  "expected": {
+    "parse": "parsed",
+    "targetPath": "D:\\Installers\\app.msi",
+    "commandLine": "\"D:\\Installers\\app.msi\" /qn"
+  },
+  "payloadBase64": "AAECA+IBAAD//wAARAA6AFwASQBuAHMAdABhAGwAbABlAHIAcwBcAGEAcABwAC4AbQBzAGkAAABEADoAXABJAG4AcwB0AGEAbABsAGUAcgBzAFwAYQBwAHAALgBtAHMAaQAAACIARAA6AFwASQBuAHMAdABhAGwAbABlAHIAcwBcAGEAcABwAC4AbQBzAGkAIgAgAC8AcQBuAAAAAAAAAA==",
+  "notes": "Synthetic MSI case, not a real capture."
+}

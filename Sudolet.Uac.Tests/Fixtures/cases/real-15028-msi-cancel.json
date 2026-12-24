@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "real-15028-msi-cancel",
+  "eventId": 15028,
+  "scenario": "msi_cancel",
+  "provenance": {
+    "kind": "real",
+    "source": "sanitized from real Windows 11 LUA event 15028 capture in an offline disposable VM",
+    "osBuild": "Windows 11 Enterprise Evaluation 10.0.26300.9457 (26H2)",
+    "sessionType": "console",
+    "capturedAtUtc": "2026-12-22T02:45:39.606272Z"
+  },
+  "expected": {
+    "parse": "parsed",
+    "targetPath": "C:\\Contoso\\Packages\\SetupApp.msi",
+    "commandLine": "\"C:\\Contoso\\Packages\\SetupApp.msi\""
+  },
+  "payloadBase64": "7gEAAAIAAAACAAAAAAAAAJ4BAwAAAAAA/AEAAAAAAAAFAAAAAQAAAAACAAAAAAAAxgEAAEC+AAAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwLjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWOB/LXUAAAAAAAAAAAAAABgBAAAAAAAAQAEAAAAAAABMAQAAAAAAAFYBAAAAAAAAbgEAAAAAAACsAQAAAAAAAAAAAAAAAAAAGAEAAAAAAAAYAQAAAAAAAEMAbwBuAHQAbwBzAG8AIABTAGEAbQBwAGwAZQAgAEEAcABwADEAAAAwAC4AMAAuADAAAAAxADAAMwAzAAAAQwBvAG4AdABvAHMAbwAgAEwAdABkAAAAQwA6AFwAVwBpAG4AZABvAHcAcwBcAEkAbgBzAHQAYQBsAGwAZQByAFwAMAAwADAAMAAwAC4AbQBzAGkAAABDADoAXABDAG8AbgB0AG8AcwBvAFwAUABhAGMAawBhAGcAZQBzAFwAUwBlAHQAdQBwAEEAcABwAC4AbQBzAGkAAAA=",
+  "notes": "Sanitized real console-session capture; product metadata, cached/source package paths, and request token replaced with same-length placeholders. Real MSI 15028 layout has product metadata and two package paths, no quoted command line."
+}

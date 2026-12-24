@@ -99,8 +99,21 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
-      "sudolet.uac": {
+      "sudolet.policy": {
         "type": "Project"
+      },
+      "sudolet.targeting": {
+        "type": "Project",
+        "dependencies": {
+          "Sudolet.Policy": "[3.0.0, )"
+        }
+      },
+      "sudolet.uac": {
+        "type": "Project",
+        "dependencies": {
+          "Sudolet.Policy": "[3.0.0, )",
+          "Sudolet.Targeting": "[3.0.0, )"
+        }
       }
     },
     "net10.0/win-x64": {}

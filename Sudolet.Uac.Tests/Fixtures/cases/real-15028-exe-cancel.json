@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "real-15028-exe-cancel",
+  "eventId": 15028,
+  "scenario": "exe_cancel",
+  "provenance": {
+    "kind": "real",
+    "source": "sanitized from real Windows 11 LUA event 15028 capture in an offline disposable VM",
+    "osBuild": "Windows 11 Enterprise Evaluation 10.0.26300.9457 (26H2)",
+    "sessionType": "console",
+    "capturedAtUtc": "2026-12-22T02:26:40.019631Z"
+  },
+  "expected": {
+    "parse": "parsed",
+    "targetPath": "C:\\ProgramData\\Contoso\\Lab.exe",
+    "commandLine": "\"C:\\ProgramData\\Contoso\\Lab.exe\" --fixture-placeholder"
+  },
+  "payloadBase64": "KgIAAAAAAAACAAAAAAAAANQCBAAAAAAA/AEAAAAAAAACAAAAAQAAAAACAAAAAAAAlgAAAAGaAAAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwLjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAON7/CCoAAAAsAwAAAAAAAPgAAAAAAAAANgEAAAAAAAB0AQAAAAAAACgCAAAAAAAAnBkAAAAAAABDADoAXABQAHIAbwBnAHIAYQBtAEQAYQB0AGEAXABDAG8AbgB0AG8AcwBvAFwATABhAGIALgBlAHgAZQAAAEMAOgBcAFAAcgBvAGcAcgBhAG0ARABhAHQAYQBcAEMAbwBuAHQAbwBzAG8AXABMAGEAYgAuAGUAeABlAAAAIgBDADoAXABQAHIAbwBnAHIAYQBtAEQAYQB0AGEAXABDAG8AbgB0AG8AcwBvAFwATABhAGIALgBlAHgAZQAiACAALQAtAGYAaQB4AHQAdQByAGUALQBwAGwAYQBjAGUAaABvAGwAZABlAHIAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgACAAIAAgAAAAAAA=",
+  "notes": "Sanitized real console-session capture; target path, command line, and request token replaced with same-length placeholders. Event 15028 is a request signal and does not carry the prompt outcome."
+}

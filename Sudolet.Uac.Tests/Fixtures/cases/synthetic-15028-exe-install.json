@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "synthetic-15028-exe-install",
+  "eventId": 15028,
+  "scenario": "interactive_exe_request",
+  "provenance": {
+    "kind": "synthetic",
+    "source": "constructed from documented event 15028 UTF-16LE layout",
+    "osBuild": null,
+    "sessionType": null,
+    "capturedAtUtc": null
+  },
+  "expected": {
+    "parse": "parsed",
+    "targetPath": "C:\\Program Files\\Contoso\\Setup.exe",
+    "commandLine": "\"C:\\Program Files\\Contoso\\Setup.exe\" --install /quiet"
+  },
+  "payloadBase64": "AAECA+IBAAD//wAAQwA6AFwAUAByAG8AZwByAGEAbQAgAEYAaQBsAGUAcwBcAEMAbwBuAHQAbwBzAG8AXABTAGUAdAB1AHAALgBlAHgAZQAAAEMAOgBcAFAAcgBvAGcAcgBhAG0AIABGAGkAbABlAHMAXABDAG8AbgB0AG8AcwBvAFwAUwBlAHQAdQBwAC4AZQB4AGUAAAAiAEMAOgBcAFAAcgBvAGcAcgBhAG0AIABGAGkAbABlAHMAXABDAG8AbgB0AG8AcwBvAFwAUwBlAHQAdQBwAC4AZQB4AGUAIgAgAC0ALQBpAG4AcwB0AGEAbABsACAALwBxAHUAaQBlAHQAAAAAAAAA",
+  "notes": "Synthetic baseline, not a real Windows capture."
+}

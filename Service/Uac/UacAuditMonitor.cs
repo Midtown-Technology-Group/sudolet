@@ -4,7 +4,6 @@ namespace Sudolet
     using System;
     using System.Collections.Generic;
     using System.IO;
-    using System.Security.Cryptography;
     using System.Text;
     using System.Threading;
     using System.Threading.Channels;
@@ -13,6 +12,7 @@ namespace Sudolet
     using Microsoft.Diagnostics.Tracing.Session;
     using Sudolet.Policy;
     using Sudolet.Uac;
+    using Sudolet.Uac.Telemetry;
 
     /// <summary>
     /// Audit-only UAC observation via the Microsoft-Windows-LUA ETW provider. It never
@@ -26,13 +26,12 @@ namespace Sudolet
         public static readonly Guid LuaProviderGuid = new Guid("93c05d69-51a3-485e-877f-1806a8731346");
 
         private const int ChannelCapacity = 1024;
-        private const long MaximumHashableFileBytes = 512L * 1024 * 1024;
         private const long MaximumAuditFileBytes = 5L * 1024 * 1024;
-        private const int MaximumAbandonedHashes = 8;
 
         private readonly string sessionName;
         private readonly Channel<UacRawEvent> channel;
         private readonly CancellationTokenSource stopSource = new CancellationTokenSource();
+        private readonly UacTargetInspectionRunner inspectionRunner = new UacTargetInspectionRunner();
         private readonly object rulesLock = new object();
         private readonly object appInfoLock = new object();
         private UacRuleSet currentRules;
@@ -47,12 +46,21 @@ namespace Sudolet
         private long droppedEvents;
         private long parseFailures;
         private long unverifiedEvents;
+        private long callbackFailures;
+        private long processingFailures;
+        private long eventLogWriteFailures;
+        private long auditFileWriteFailures;
+        private long discardedOnStop;
+        private readonly EtwLossTracker etwLoss = new EtwLossTracker();
+
+        // Keeps a health read from counting the session again after it has been ended.
+        private readonly object lossLock = new object();
+        private int state = (int)TelemetryState.NotStarted;
         private long nextUnverifiedLogTicks;
         private DateTime lastCallbackTimestampUtc;
         private int lastCallbackProcessId;
         private int started;
         private int disposed;
-        private static int abandonedHashes;
 
         public UacAuditMonitor(string sessionName = DefaultSessionName)
         {
@@ -74,6 +82,31 @@ namespace Sudolet
         public long UnverifiedEvents => Interlocked.Read(ref this.unverifiedEvents);
 
         public bool IsRunning => this.consumerTask != null && !this.consumerTask.IsCompleted;
+
+        public TelemetryHealthSnapshot GetHealth()
+        {
+            lock (this.lossLock)
+            {
+                if (this.session != null && Volatile.Read(ref this.state) != (int)TelemetryState.Stopped)
+                {
+                    this.etwLoss.Observe(ReadEventsLost(this.session));
+                }
+            }
+
+            return new TelemetryHealthSnapshot(
+                "uac_audit",
+                (TelemetryState)Volatile.Read(ref this.state),
+                this.etwLoss.Total,
+                this.etwLoss.IsComplete,
+                new TelemetryCounter("droppedEvents", this.DroppedEvents),
+                new TelemetryCounter("unverifiedEvents", this.UnverifiedEvents),
+                new TelemetryCounter("parseFailures", this.ParseFailures),
+                new TelemetryCounter("callbackFailures", Interlocked.Read(ref this.callbackFailures)),
+                new TelemetryCounter("processingFailures", Interlocked.Read(ref this.processingFailures)),
+                new TelemetryCounter("eventLogWriteFailures", Interlocked.Read(ref this.eventLogWriteFailures)),
+                new TelemetryCounter("auditFileWriteFailures", Interlocked.Read(ref this.auditFileWriteFailures)),
+                new TelemetryCounter("discardedOnStop", Interlocked.Read(ref this.discardedOnStop)));
+        }
 
         public void Start()
         {
@@ -111,6 +144,7 @@ namespace Sudolet
                 newSession.Source.Dynamic.All += this.OnDynamicEvent;
                 newSession.Source.UnhandledEvents += this.OnDynamicEvent;
                 this.session = newSession;
+                Volatile.Write(ref this.state, (int)TelemetryState.Running);
                 this.workerTask = Task.Run(() => this.ProcessEventsAsync(this.stopSource.Token));
                 this.consumerTask = Task.Run(() =>
                 {
@@ -119,6 +153,7 @@ namespace Sudolet
                         newSession.Source.Process();
                         if (!this.stopSource.IsCancellationRequested)
                         {
+                            Volatile.Write(ref this.state, (int)TelemetryState.Failed);
                             LogError("UAC audit ETW consumer stopped unexpectedly.");
                         }
                     }
@@ -126,6 +161,7 @@ namespace Sudolet
                     {
                         if (!this.stopSource.IsCancellationRequested)
                         {
+                            Volatile.Write(ref this.state, (int)TelemetryState.Failed);
                             LogError("UAC audit ETW consumer stopped: " + exception.GetType().Name + ": " + exception.Message);
                         }
                     }
@@ -135,6 +171,7 @@ namespace Sudolet
             {
                 newSession.Dispose();
                 this.session = null;
+                Volatile.Write(ref this.state, (int)TelemetryState.Failed);
                 throw;
             }
         }
@@ -155,6 +192,15 @@ namespace Sudolet
             }
 
             this.channel.Writer.TryComplete();
+            lock (this.lossLock)
+            {
+                Volatile.Write(ref this.state, (int)TelemetryState.Stopped);
+                if (this.session != null)
+                {
+                    this.etwLoss.EndSession(ReadEventsLost(this.session));
+                }
+            }
+
             try
             {
                 this.session?.Dispose();
@@ -180,99 +226,20 @@ namespace Sudolet
             {
             }
 
+            // Anything still queued after the worker wait will not be recorded.
+            Interlocked.Add(ref this.discardedOnStop, this.channel.Reader.Count);
             this.stopSource.Dispose();
         }
 
-        private static (string? Hash, string Status) HashTargetCore(string targetPath)
+        private static long? ReadEventsLost(TraceEventSession traceSession)
         {
             try
             {
-                if (string.IsNullOrWhiteSpace(targetPath) || targetPath.Length > 512)
-                {
-                    return (null, "unsupported_path");
-                }
-
-                if (targetPath.StartsWith(@"\\", StringComparison.Ordinal) || targetPath.Length < 3 || !char.IsLetter(targetPath[0]) || targetPath[1] != ':' || targetPath[2] != '\\')
-                {
-                    return (null, "unsupported_path");
-                }
-
-                if (targetPath.IndexOf(':', 3) >= 0)
-                {
-                    return (null, "alternate_data_stream");
-                }
-
-                string? root = Path.GetPathRoot(targetPath);
-                if (string.IsNullOrEmpty(root) || new DriveInfo(root).DriveType != DriveType.Fixed)
-                {
-                    return (null, "not_fixed_drive");
-                }
-
-                FileInfo info = new FileInfo(targetPath);
-                if (!info.Exists)
-                {
-                    return (null, "not_found");
-                }
-
-                if (info.Length > MaximumHashableFileBytes)
-                {
-                    return (null, "too_large");
-                }
-
-                using (FileStream stream = new FileStream(
-                    targetPath,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete,
-                    81920,
-                    FileOptions.SequentialScan))
-                using (SHA256 sha256 = SHA256.Create())
-                {
-                    byte[] buffer = new byte[81920];
-                    int read;
-                    while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
-                    {
-                        sha256.TransformBlock(buffer, 0, read, null, 0);
-                    }
-
-                    sha256.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-                    return (Convert.ToHexString(sha256.Hash!).ToLowerInvariant(), "ok");
-                }
+                return traceSession.EventsLost;
             }
             catch (Exception)
             {
-                return (null, "error");
-            }
-        }
-
-        private static async Task<(string? Hash, string Status)> TryHashTargetAsync(string targetPath)
-        {
-            if (Volatile.Read(ref abandonedHashes) >= MaximumAbandonedHashes)
-            {
-                return (null, "busy");
-            }
-
-            Task<(string? Hash, string Status)> hashTask = Task.Run(() => HashTargetCore(targetPath));
-            Task timeoutTask = Task.Delay(TimeSpan.FromSeconds(5));
-            Task completed = await Task.WhenAny(hashTask, timeoutTask).ConfigureAwait(false);
-            if (completed != hashTask)
-            {
-                Interlocked.Increment(ref abandonedHashes);
-                _ = hashTask.ContinueWith(
-                    _ => Interlocked.Decrement(ref abandonedHashes),
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
-                return (null, "timeout");
-            }
-
-            try
-            {
-                return await hashTask.ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                return (null, "error");
+                return null;
             }
         }
 
@@ -299,7 +266,7 @@ namespace Sudolet
             };
         }
 
-        private static void WriteAuditRecord(UacAuditRecord record)
+        private void WriteAuditRecord(UacAuditRecord record)
         {
             try
             {
@@ -310,18 +277,23 @@ namespace Sudolet
             }
             catch (Exception)
             {
+                Interlocked.Increment(ref this.eventLogWriteFailures);
             }
 
             try
             {
-                WriteAuditJsonLine(record);
+                if (!TryWriteAuditJsonLine(record))
+                {
+                    Interlocked.Increment(ref this.auditFileWriteFailures);
+                }
             }
             catch (Exception)
             {
+                Interlocked.Increment(ref this.auditFileWriteFailures);
             }
         }
 
-        private static void WriteAuditJsonLine(UacAuditRecord record)
+        private static bool TryWriteAuditJsonLine(UacAuditRecord record)
         {
             string line = UacAuditRecordFormatter.ToJsonLine(record) + "\n";
             lock (EncryptedSettings.SyncRoot)
@@ -333,7 +305,7 @@ namespace Sudolet
                 catch (Exception)
                 {
                     // Never write raw command lines unless the protected storage is verified.
-                    return;
+                    return false;
                 }
 
                 string directory = Path.GetDirectoryName(EncryptedSettings.SettingsFilePath) ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Sudolet");
@@ -346,6 +318,7 @@ namespace Sudolet
                 }
 
                 File.AppendAllText(path, line, new UTF8Encoding(false));
+                return true;
             }
         }
 
@@ -429,7 +402,7 @@ namespace Sudolet
                 byte[]? payload = traceEvent.EventData();
                 if (payload == null || payload.Length == 0)
                 {
-                    Interlocked.Increment(ref this.parseFailures);
+                    Interlocked.Increment(ref this.callbackFailures);
                     return;
                 }
 
@@ -443,7 +416,7 @@ namespace Sudolet
             }
             catch (Exception)
             {
-                Interlocked.Increment(ref this.parseFailures);
+                Interlocked.Increment(ref this.callbackFailures);
             }
         }
 
@@ -466,10 +439,12 @@ namespace Sudolet
                         }
                         catch (OperationCanceledException)
                         {
+                            Interlocked.Increment(ref this.discardedOnStop);
                             return;
                         }
                         catch (Exception exception)
                         {
+                            Interlocked.Increment(ref this.processingFailures);
                             LogError("UAC audit processing failed: " + exception.GetType().Name + ": " + exception.Message);
                         }
                     }
@@ -487,39 +462,38 @@ namespace Sudolet
             if (request == null)
             {
                 Interlocked.Increment(ref this.parseFailures);
-                WriteAuditRecord(new UacAuditRecord
+                this.WriteAuditRecord(new UacAuditRecord
                 {
                     ObservedAtUtc = rawEvent.TimestampUtc,
                     EtwEventVersion = rawEvent.Version,
                     SourceVerified = true,
-                    TargetPath = "<unparsed>",
+                    TargetPath = UacAuditRecord.UnknownValue,
                     CommandLine = string.Empty,
-                    CommandLineLength = 0,
+                    CommandLineLength = null,
                     HashStatus = "unparsed",
                     ConsoleUserName = attribution.UserName,
                     ConsoleUserSid = attribution.UserSid,
                     SessionId = attribution.SessionId,
                     Mode = "audit",
                     Enforced = false,
-                    WouldDecision = "prompt",
+                    WouldDecision = UacAuditRecord.UnknownValue,
                     Reason = "unparsed_payload",
                 });
                 return;
             }
 
-            (string? sha256, string hashStatus) = await TryHashTargetAsync(request.TargetPath).ConfigureAwait(false);
+            UacTargetInspection inspection = await this.inspectionRunner.InspectAsync(request.TargetPath, cancellationToken).ConfigureAwait(false);
             if (cancellationToken.IsCancellationRequested)
             {
+                Interlocked.Increment(ref this.discardedOnStop);
                 return;
             }
 
-            UacRequestFacts facts = new UacRequestFacts
-            {
-                TargetPath = request.TargetPath,
-                CommandLine = request.CommandLine,
-                Sha256 = sha256 is null ? null : sha256,
-                ObservedAtUtc = rawEvent.TimestampUtc,
-            };
+            UacRequestFacts facts = UacTargetAudit.CreateRuleFacts(
+                request.TargetPath,
+                request.CommandLine,
+                inspection,
+                rawEvent.TimestampUtc);
 
             UacRuleSet rules = this.GetCurrentRules();
             UacRuleEvaluation evaluation = UacRuleEvaluator.Evaluate(rules, facts);
@@ -531,11 +505,9 @@ namespace Sudolet
                 EtwEventVersion = rawEvent.Version,
                 SourceVerified = true,
                 TargetPath = request.TargetPath,
-                CommandLine = request.CommandLine,
-                CommandLineLength = request.CommandLine.Length,
-                CommandLineHmac = ComputeCommandLineHmac(request.CommandLine),
-                Sha256 = sha256 is null ? null : sha256,
-                HashStatus = hashStatus,
+                CommandLine = request.CommandLineObserved ? request.CommandLine : string.Empty,
+                CommandLineLength = request.CommandLineObserved ? request.CommandLine.Length : (int?)null,
+                CommandLineHmac = request.CommandLineObserved ? ComputeCommandLineHmac(request.CommandLine) : null,
                 ConsoleUserName = attribution.UserName,
                 ConsoleUserSid = attribution.UserSid,
                 SessionId = attribution.SessionId,
@@ -546,8 +518,9 @@ namespace Sudolet
                 MatchedRuleName = evaluation.MatchedRuleName,
                 Reason = rulesOff ? "rules_mode_off" : (evaluation.MatchedRuleId == null ? "no_rule_matched" : "rule_matched"),
             };
+            UacTargetAudit.PopulateRecord(record, inspection);
 
-            WriteAuditRecord(record);
+            this.WriteAuditRecord(record);
         }
 
         private UacRuleSet GetCurrentRules()

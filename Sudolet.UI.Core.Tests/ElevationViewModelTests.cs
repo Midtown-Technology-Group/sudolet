@@ -12,6 +12,14 @@ namespace Sudolet.UI.Core.Tests
 
     public sealed class ElevationViewModelTests
     {
+        private static readonly string[] QuietArguments = new[] { "/quiet" };
+        private static readonly string[] SecretArguments = new[] { "/quiet", "secret-argument" };
+        private static readonly string[] ScriptArguments = new[] { "arg 1" };
+        private static readonly string[] CannedReasonOptions = new[] { "Install software" };
+        private static readonly string[] ExpectedTarget = new[] { @"C:\Tools\setup.exe" };
+        private static readonly string[] AuditThenAdd = new[] { "audit", "add" };
+        private static readonly string[] AddOnly = new[] { "add" };
+
         [Fact]
         public async Task Initialize_authorized_standard_user_shows_grant_state()
         {
@@ -141,7 +149,7 @@ namespace Sudolet.UI.Core.Tests
             {
                 PromptForReason = ReasonPrompt.Optional,
                 AllowFreeTextReason = true,
-                CannedReasons = new[] { "Install software" },
+                CannedReasons = CannedReasonOptions,
             };
             ElevationViewModel vm = Create(client, settings, prompts);
             await vm.InitializeAsync();
@@ -249,7 +257,7 @@ namespace Sudolet.UI.Core.Tests
         {
             FakeClient client = new FakeClient { Authorized = true, InList = false };
             FakeLauncher launcher = new FakeLauncher();
-            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", new[] { "/quiet" });
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", QuietArguments);
             ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
             await vm.InitializeAsync();
             int launched = 0;
@@ -336,7 +344,7 @@ namespace Sudolet.UI.Core.Tests
         public void Target_notice_shows_resolved_command()
         {
             FakeClient client = new FakeClient();
-            LaunchRequest pending = new LaunchRequest(@"C:\Scripts\run.cmd", new[] { "arg 1" });
+            LaunchRequest pending = new LaunchRequest(@"C:\Scripts\run.cmd", ScriptArguments);
             ElevationViewModel vm = Create(client, new FakeSettings(), null, null, pending);
 
             Assert.Equal(UiStrings.TargetLabel + "cmd.exe /d /s /c \"C:\\Scripts\\run.cmd\" \"arg 1\"", vm.TargetNotice);
@@ -352,6 +360,140 @@ namespace Sudolet.UI.Core.Tests
             ElevationViewModel vm = Create(client, settings, null, null, pending);
 
             Assert.True(vm.ShouldAutoStart);
+        }
+
+        [Fact]
+        public async Task Pending_launch_audits_target_before_requesting_administrator_rights()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false };
+            FakeLauncher launcher = new FakeLauncher();
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", SecretArguments);
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(ExpectedTarget, client.AuditTargets);
+            Assert.Equal(AuditThenAdd, client.Calls);
+            Assert.Equal(1, launcher.Calls);
+        }
+
+        [Fact]
+        public async Task Plain_elevation_does_not_audit_launch_target()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false };
+            ElevationViewModel vm = Create(client, new FakeSettings());
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Empty(client.AuditTargets);
+            Assert.Equal(AddOnly, client.Calls);
+        }
+
+        [Fact]
+        public async Task Already_admin_launch_still_audits_target()
+        {
+            FakeClient client = new FakeClient { Authorized = true, InList = false, AddStatus = ElevationStatus.AlreadyAdmin };
+            FakeLauncher launcher = new FakeLauncher();
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(ExpectedTarget, client.AuditTargets);
+            Assert.Equal(AuditThenAdd, client.Calls);
+            Assert.Equal(1, launcher.Calls);
+        }
+
+        [Fact]
+        public async Task Audit_service_failure_is_best_effort_and_still_grants_and_launches()
+        {
+            FakeClient client = new FakeClient
+            {
+                Authorized = true,
+                InList = false,
+                ThrowOnAudit = new IOException("pipe unavailable"),
+            };
+            FakeLauncher launcher = new FakeLauncher();
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+            int launched = 0;
+            vm.TargetLaunched += (sender, args) => launched++;
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(AddOnly, client.Calls);
+            Assert.Equal(1, launcher.Calls);
+            Assert.Equal(1, launched);
+            Assert.True(vm.IsAdministrator);
+            Assert.False(vm.HasError);
+        }
+
+        [Fact]
+        public async Task Rate_limited_audit_is_best_effort_and_still_grants()
+        {
+            FakeClient client = new FakeClient
+            {
+                Authorized = true,
+                InList = false,
+                ThrowOnAudit = new InvalidOperationException("rate_limited"),
+            };
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, new FakeLauncher(), pending);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(AddOnly, client.Calls);
+            Assert.True(vm.IsAdministrator);
+            Assert.False(vm.HasError);
+        }
+
+        [Fact]
+        public async Task Audit_cancellation_is_best_effort_and_still_grants()
+        {
+            FakeClient client = new FakeClient
+            {
+                Authorized = true,
+                InList = false,
+                ThrowOnAudit = new OperationCanceledException(),
+            };
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, new FakeLauncher(), pending);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null);
+
+            Assert.Equal(AddOnly, client.Calls);
+            Assert.True(vm.IsAdministrator);
+            Assert.False(vm.HasError);
+        }
+
+        [Fact]
+        public async Task Hanging_audit_does_not_delay_grant_or_launch()
+        {
+            FakeClient client = new FakeClient
+            {
+                Authorized = true,
+                InList = false,
+                AuditGate = new TaskCompletionSource(),
+            };
+            FakeLauncher launcher = new FakeLauncher();
+            LaunchRequest pending = new LaunchRequest(@"C:\Tools\setup.exe", Array.Empty<string>());
+            ElevationViewModel vm = Create(client, new FakeSettings(), null, launcher, pending);
+            await vm.InitializeAsync();
+
+            await vm.GrantCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.Equal(ExpectedTarget, client.AuditTargets);
+            Assert.Equal(CancellationToken.None, client.LastAuditToken);
+            Assert.Equal(1, launcher.Calls);
+            Assert.True(vm.IsAdministrator);
+            Assert.False(vm.HasError);
+            Assert.False(vm.IsBusy);
         }
 
         private static ElevationViewModel Create(
@@ -373,6 +515,16 @@ namespace Sudolet.UI.Core.Tests
             public bool AddCalled { get; private set; }
 
             public Exception? ThrowOnAdd { get; set; }
+
+            public Exception? ThrowOnAudit { get; set; }
+
+            public TaskCompletionSource? AuditGate { get; set; }
+
+            public CancellationToken LastAuditToken { get; private set; }
+
+            public List<string> AuditTargets { get; } = new List<string>();
+
+            public List<string> Calls { get; } = new List<string>();
 
             public RemovalReason? LastRemovalReason { get; private set; }
 
@@ -400,6 +552,7 @@ namespace Sudolet.UI.Core.Tests
                 }
 
                 this.AddCalled = true;
+                this.Calls.Add("add");
                 this.LastAddReason = reason;
                 if (this.AddStatus == ElevationStatus.Granted)
                 {
@@ -407,6 +560,19 @@ namespace Sudolet.UI.Core.Tests
                 }
 
                 return Task.FromResult(this.AddStatus);
+            }
+
+            public Task AuditLaunchTargetAsync(string targetPath, CancellationToken cancellationToken = default)
+            {
+                this.LastAuditToken = cancellationToken;
+                if (this.ThrowOnAudit != null)
+                {
+                    throw this.ThrowOnAudit;
+                }
+
+                this.AuditTargets.Add(targetPath);
+                this.Calls.Add("audit");
+                return this.AuditGate?.Task ?? Task.CompletedTask;
             }
 
             public Task<bool> RemoveUserFromAdministratorsGroupAsync(RemovalReason reason, CancellationToken cancellationToken = default)

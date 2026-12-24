@@ -55,6 +55,17 @@ namespace Sudolet.UI
                 }
             }, cancellationToken);
         }
+
+        public Task AuditLaunchTargetAsync(string targetPath, CancellationToken cancellationToken = default)
+        {
+            return Task.Run(() =>
+            {
+                using (AdminGroupClient client = new AdminGroupClient())
+                {
+                    client.AuditLaunchTarget(targetPath);
+                }
+            }, cancellationToken);
+        }
     }
 
     internal sealed class ElevationSettingsAdapter : IElevationSettings
