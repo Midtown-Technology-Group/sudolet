@@ -52,13 +52,17 @@ namespace Sudolet.Uac.Tests
         [Fact]
         public void Fixtures_have_unique_ids_and_cover_all_parse_results()
         {
-            HashSet<string> ids = new(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> filesById = new(StringComparer.OrdinalIgnoreCase);
             HashSet<string> results = new(StringComparer.Ordinal);
             Assert.All(FileNames, fileName =>
             {
                 JsonElement fixture = ReadFixture(fileName);
                 string id = RequiredText(fixture, "id");
-                Assert.True(ids.Add(id), "Duplicate fixture id: " + id);
+                if (!filesById.TryAdd(id, fileName))
+                {
+                    Assert.Fail($"Duplicate fixture id '{id}' in '{filesById[id]}' and '{fileName}'.");
+                }
+
                 results.Add(RequiredText(fixture.GetProperty("expected"), "parse"));
             });
 
