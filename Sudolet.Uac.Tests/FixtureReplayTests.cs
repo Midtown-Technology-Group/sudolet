@@ -11,78 +11,98 @@ namespace Sudolet.Uac.Tests
     public sealed class FixtureReplayTests
     {
         private static readonly string FixtureDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "cases");
+        private static readonly string[] ParseResults = ["parsed", "unparsed", "no_event"];
+
+        private static IEnumerable<string> FileNames => Directory.EnumerateFiles(FixtureDirectory, "*.json")
+            .Select(path => Path.GetFileName(path))
+            .Order(StringComparer.Ordinal);
+
+        // Discover only filenames so one malformed fixture cannot prevent other cases from running.
+        public static TheoryData<string> FixtureFiles => new(FileNames);
+
+        [Theory]
+        [MemberData(nameof(FixtureFiles))]
+        public void Sanitized_fixture_replays_to_expected_result(string fileName)
+        {
+            JsonElement fixture = ReadFixture(fileName);
+            Assert.Equal(1, fixture.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(15028, fixture.GetProperty("eventId").GetInt32());
+            RequiredText(fixture, "id");
+            RequiredText(fixture, "scenario");
+            AssertProvenance(fixture.GetProperty("provenance"));
+
+            JsonElement expected = fixture.GetProperty("expected");
+            string expectedParse = RequiredText(expected, "parse");
+            Assert.Contains(expectedParse, ParseResults);
+
+            byte[]? payload = ReadPayload(fixture, expectedParse);
+            UacConsentRequest? request = UacConsentPayloadParser.Parse(payload);
+            if (expectedParse == "parsed")
+            {
+                Assert.NotNull(request);
+                Assert.Equal(expected.GetProperty("targetPath").GetString(), request.TargetPath);
+                Assert.Equal(expected.GetProperty("commandLine").GetString(), request.CommandLine);
+            }
+            else
+            {
+                Assert.Null(request);
+            }
+        }
 
         [Fact]
-        public void All_sanitized_fixtures_replay_to_expected_result()
+        public void Fixtures_have_unique_ids_and_cover_all_parse_results()
         {
-            string[] files = Directory.GetFiles(FixtureDirectory, "*.json").OrderBy(path => path, StringComparer.Ordinal).ToArray();
-            Assert.NotEmpty(files);
-
-            HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            int parsedCount = 0;
-            int unparsedCount = 0;
-            int noEventCount = 0;
-            foreach (string file in files)
+            HashSet<string> ids = new(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> results = new(StringComparer.Ordinal);
+            Assert.All(FileNames, fileName =>
             {
-                using JsonDocument document = JsonDocument.Parse(File.ReadAllText(file));
-                JsonElement root = document.RootElement;
-                Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
-                Assert.Equal(15028, root.GetProperty("eventId").GetInt32());
-                string id = root.GetProperty("id").GetString() ?? string.Empty;
-                Assert.False(string.IsNullOrWhiteSpace(id));
+                JsonElement fixture = ReadFixture(fileName);
+                string id = RequiredText(fixture, "id");
                 Assert.True(ids.Add(id), "Duplicate fixture id: " + id);
-                Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("scenario").GetString()));
+                results.Add(RequiredText(fixture.GetProperty("expected"), "parse"));
+            });
 
-                JsonElement provenance = root.GetProperty("provenance");
-                string kind = provenance.GetProperty("kind").GetString() ?? string.Empty;
-                Assert.True(kind == "synthetic" || kind == "real", "Unsupported provenance kind: " + kind);
-                Assert.False(string.IsNullOrWhiteSpace(provenance.GetProperty("source").GetString()));
-                if (kind == "real")
-                {
-                    Assert.False(string.IsNullOrWhiteSpace(provenance.GetProperty("osBuild").GetString()), "Real fixtures must record an OS build.");
-                    Assert.False(string.IsNullOrWhiteSpace(provenance.GetProperty("sessionType").GetString()), "Real fixtures must record a session type.");
-                    Assert.False(string.IsNullOrWhiteSpace(provenance.GetProperty("capturedAtUtc").GetString()), "Real fixtures must record a UTC capture time.");
-                }
+            Assert.All(ParseResults, result => Assert.Contains(result, results));
+        }
 
-                JsonElement expected = root.GetProperty("expected");
-                string expectedParse = expected.GetProperty("parse").GetString() ?? string.Empty;
-                Assert.True(expectedParse == "parsed" || expectedParse == "unparsed" || expectedParse == "no_event", "Unsupported expected parse value: " + expectedParse);
+        private static JsonElement ReadFixture(string fileName) =>
+            JsonElement.Parse(File.ReadAllText(Path.Combine(FixtureDirectory, fileName)));
 
-                byte[]? payload = null;
-                if (root.TryGetProperty("payloadBase64", out JsonElement payloadElement) && payloadElement.ValueKind == JsonValueKind.String)
-                {
-                    payload = Convert.FromBase64String(payloadElement.GetString() ?? string.Empty);
-                }
+        private static string RequiredText(JsonElement parent, string name)
+        {
+            Assert.True(parent.TryGetProperty(name, out JsonElement property) && property.ValueKind == JsonValueKind.String,
+                $"Expected a string for '{name}'.");
+            string? value = property.GetString();
+            Assert.False(string.IsNullOrWhiteSpace(value), $"Expected non-blank '{name}'.");
+            return value;
+        }
 
-                if (expectedParse == "no_event")
-                {
-                    Assert.Null(payload);
-                    noEventCount++;
-                }
-                else if (expectedParse == "unparsed")
-                {
-                    Assert.NotNull(payload);
-                    Assert.NotEmpty(payload!);
-                    unparsedCount++;
-                }
+        private static void AssertProvenance(JsonElement provenance)
+        {
+            string kind = RequiredText(provenance, "kind");
+            Assert.True(kind is "synthetic" or "real", "Unsupported provenance kind: " + kind);
+            RequiredText(provenance, "source");
+            if (kind == "real")
+            {
+                RequiredText(provenance, "osBuild");
+                RequiredText(provenance, "sessionType");
+                RequiredText(provenance, "capturedAtUtc");
+            }
+        }
 
-                UacConsentRequest? request = UacConsentPayloadParser.Parse(payload);
-                if (expectedParse == "parsed")
-                {
-                    parsedCount++;
-                    Assert.NotNull(request);
-                    Assert.Equal(expected.GetProperty("targetPath").GetString(), request!.TargetPath);
-                    Assert.Equal(expected.GetProperty("commandLine").GetString(), request.CommandLine);
-                }
-                else
-                {
-                    Assert.Null(request);
-                }
+        private static byte[]? ReadPayload(JsonElement fixture, string expectedParse)
+        {
+            Assert.True(fixture.TryGetProperty("payloadBase64", out JsonElement value), "Missing payloadBase64.");
+            if (expectedParse == "no_event")
+            {
+                Assert.True(value.ValueKind == JsonValueKind.Null, "A no_event fixture must set payloadBase64 to null.");
+                return null;
             }
 
-            Assert.True(parsedCount > 0);
-            Assert.True(unparsedCount > 0);
-            Assert.True(noEventCount > 0);
+            Assert.True(value.ValueKind == JsonValueKind.String, "Expected a base64 string for payloadBase64.");
+            Assert.True(value.TryGetBytesFromBase64(out byte[]? payload), "Invalid payloadBase64.");
+            Assert.NotEmpty(payload);
+            return payload;
         }
     }
 }
